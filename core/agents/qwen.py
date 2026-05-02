@@ -1,0 +1,142 @@
+"""Local Qwen routing through Ollama."""
+
+from __future__ import annotations
+
+import json
+import os
+import urllib.error
+import urllib.request
+
+from core import state
+
+
+OLLAMA_GENERATE_URL = "http://localhost:11434/api/generate"
+DEFAULT_MODEL = "qwen2.5-coder:7b"
+VALID_AGENTS = {"gemini", "codex", "claude", "qwen"}
+VALID_RISK_LEVELS = {"low", "medium", "high"}
+
+
+class QwenError(RuntimeError):
+    """Raised when local Qwen routing cannot complete."""
+
+
+def build_routing_prompt(project_name: str, objective: str) -> str:
+    """Build the complete visible routing prompt sent to Qwen."""
+    project = state.get_project(project_name)
+    agent_guidance = "\n".join(
+        f"- {name}: {guidance}" for name, guidance in state.AGENT_ROLE_GUIDANCE.items()
+    )
+
+    return (
+        "# Jarvis v0.2 Qwen-First Router Prompt\n\n"
+        "You are Qwen running locally through Ollama. You are Jarvis's router only.\n"
+        "Choose the best next agent for the objective and return strict JSON only.\n\n"
+        "## Allowed Agents\n\n"
+        "- gemini: high-context audit or analysis only; no execution is implemented here.\n"
+        "- codex: controlled coding worker for scoped implementation and verification.\n"
+        "- claude: complex refactor/debug escalation only; no execution is implemented here.\n"
+        "- qwen: local state or routing task that does not require external execution.\n\n"
+        "Prefer Codex for scoped code changes after user approval. Prefer Gemini for "
+        "audits, context synthesis, and task packet creation with no edits. Prefer "
+        "Claude only for high-risk refactors or debugging escalations. Prefer Qwen "
+        "for local routing or state-writing work only.\n\n"
+        "## Output Contract\n\n"
+        "Return exactly one JSON object, with no markdown, no code fence, and no commentary.\n"
+        "The task_packet value must be one JSON string containing markdown text. It must "
+        "not be an object, array, or nested JSON value. Escape newlines inside that string "
+        "as needed.\n\n"
+        "{\n"
+        '  "agent": "gemini" | "codex" | "claude" | "qwen",\n'
+        '  "reason": "...",\n'
+        '  "risk_level": "low" | "medium" | "high",\n'
+        '  "task_packet": "..."\n'
+        "}\n\n"
+        "The task_packet must be a complete packet for the chosen agent. Include the "
+        "project path, objective, constraints, verification expectations, and reporting "
+        "requirements. Do not include API keys or secrets. Do not tell any agent to "
+        "commit, push, install packages, or edit unrelated projects unless the user "
+        "explicitly requested it. Preserve this rule in the task_packet: external "
+        "project repos may only be modified by launching Codex after user approval.\n\n"
+        "## Global Context\n\n"
+        f"{state.load_global_context()}\n\n"
+        "## Project Registry Entry\n\n"
+        f"{state.format_project(project)}\n\n"
+        "## Agent Role Guidance\n\n"
+        f"{agent_guidance}\n\n"
+        "## User Objective\n\n"
+        f"{objective.strip()}\n"
+    )
+
+
+def call_qwen(prompt: str) -> str:
+    """Send a prompt to local Qwen via Ollama and return raw model text."""
+    model = os.environ.get("JARVIS_QWEN_MODEL", DEFAULT_MODEL)
+    payload = json.dumps(
+        {
+            "model": model,
+            "prompt": prompt,
+            "stream": False,
+            "format": "json",
+            "options": {"temperature": 0},
+        }
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        OLLAMA_GENERATE_URL,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            body = response.read().decode("utf-8")
+    except urllib.error.URLError as exc:
+        raise QwenError(
+            "Could not reach Ollama at http://localhost:11434. "
+            f"Start Ollama and make sure model '{model}' is available. "
+            f"Original error: {exc.reason}"
+        ) from exc
+    except TimeoutError as exc:
+        raise QwenError("Timed out waiting for Ollama/Qwen to respond.") from exc
+
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError as exc:
+        raise QwenError(f"Ollama returned invalid JSON: {body}") from exc
+
+    output = data.get("response")
+    if not isinstance(output, str):
+        raise QwenError(f"Ollama response did not include a text response: {body}")
+
+    return output.strip()
+
+
+def parse_route(raw_output: str) -> dict:
+    """Parse and validate Qwen's strict JSON routing response."""
+    try:
+        route = json.loads(raw_output)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Qwen did not return valid strict JSON.") from exc
+
+    if not isinstance(route, dict):
+        raise ValueError("Qwen JSON must be an object.")
+
+    required = {"agent", "reason", "risk_level", "task_packet"}
+    missing = sorted(required - set(route))
+    if missing:
+        raise ValueError(f"Qwen JSON missing required keys: {', '.join(missing)}")
+
+    for key in required:
+        if not isinstance(route.get(key), str) or not route[key].strip():
+            raise ValueError(f"Qwen JSON field '{key}' must be a non-empty string.")
+        route[key] = route[key].strip()
+
+    route["agent"] = route["agent"].lower()
+    route["risk_level"] = route["risk_level"].lower()
+
+    if route["agent"] not in VALID_AGENTS:
+        raise ValueError(f"Unsupported agent from Qwen: {route['agent']}")
+    if route["risk_level"] not in VALID_RISK_LEVELS:
+        raise ValueError(f"Unsupported risk level from Qwen: {route['risk_level']}")
+
+    return route

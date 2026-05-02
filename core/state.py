@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+import re
 
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -14,6 +15,79 @@ CURRENT_STATE_PATH = STATE_DIR / "CURRENT_STATE.md"
 PROJECTS_PATH = STATE_DIR / "PROJECTS.md"
 TASKS_PATH = STATE_DIR / "TASKS.md"
 AGENT_LOG_PATH = STATE_DIR / "AGENT_LOG.md"
+EXTERNAL_PROJECT_STATE_FILES = [
+    "CURRENT_STATE.md",
+    "PLANS.md",
+    "DECISIONS.md",
+    "TASKS.md",
+    "AGENT_LOG.md",
+]
+ALLOWED_PROJECT_CONTEXT_EXTENSIONS = {
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".md",
+    ".mdx",
+    ".json",
+    ".css",
+    ".txt",
+}
+EXCLUDED_PROJECT_CONTEXT_PARTS = {
+    ".git",
+    "node_modules",
+    ".next",
+    "dist",
+    "build",
+    "out",
+    "coverage",
+    "public",
+}
+MAX_PROJECT_CONTEXT_FILE_BYTES = 250 * 1024
+PROJECT_CONTEXT_PREFERRED_PREFIXES = (
+    "evernest/src/app",
+    "evernest/src/components",
+    "evernest/src/data",
+    "src/app",
+    "src/components",
+    "src/data",
+)
+OBJECTIVE_STOPWORDS = {
+    "the",
+    "and",
+    "for",
+    "with",
+    "from",
+    "into",
+    "this",
+    "that",
+    "section",
+    "copy",
+    "improve",
+    "update",
+    "change",
+    "make",
+    "page",
+    "pages",
+}
+EVERNEST_RELEVANCE_KEYWORDS = {
+    "b2b",
+    "partner",
+    "partners",
+    "partnership",
+    "partnerships",
+    "consultant",
+    "consultants",
+    "agent",
+    "agents",
+    "referral",
+    "referrals",
+    "recruiter",
+    "recruitment",
+    "institution",
+    "university",
+    "universities",
+}
 
 
 AGENT_ROLE_GUIDANCE = {
@@ -49,6 +123,32 @@ STRICT_SAFETY_RULES = [
 ]
 
 
+EVERNEST_BUSINESS_CONTEXT = """\
+- Legal company name: EN Consultants (Pvt) Ltd.
+- Public/trading brand: EverNest Consultants.
+- Business type: study visa, immigration, academic recruitment, and education consultancy.
+- B2B partners are education consultants, visa agents, immigration consultants, recruiters, and sub-agents.
+- The B2B/partner section must not mention homeowners, plumbing, property managers, real estate agents, repairs, or home services.
+- Brand tone: premium, institutional, trustworthy, red/blue, conversion-focused, not overhyped.
+- Focus B2B copy on education consultants, sub-agents, visa/immigration partners, student recruitment, university access, application processing, and case referrals.
+"""
+
+
+GEMINI_CONTEXT_GUARDRAILS = [
+    "Do not invent unrelated industries.",
+    "If business context is unclear, ask for clarification instead of assuming.",
+    (
+        "For EverNest, never frame partners as homeowners, plumbers, real estate "
+        "agents, property managers, repairs, or home services."
+    ),
+    (
+        "For EverNest B2B copy, focus on education consultants, sub-agents, "
+        "visa/immigration partners, student recruitment, university access, "
+        "application processing, and case referrals."
+    ),
+]
+
+
 def _timestamp() -> str:
     """Return a compact local timestamp for state entries."""
     return datetime.now().astimezone().isoformat(timespec="seconds")
@@ -70,6 +170,16 @@ def load_text(path: str) -> str:
         raise FileNotFoundError(f"Missing required file: {file_path}") from exc
     except OSError as exc:
         raise OSError(f"Could not read file {file_path}: {exc}") from exc
+
+
+def _load_optional_text(path: Path) -> str | None:
+    """Return UTF-8 file contents when available, otherwise None."""
+    try:
+        if path.is_file():
+            return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    return None
 
 
 def append_text(path: str, content: str) -> None:
@@ -175,6 +285,296 @@ def format_project(project: dict) -> str:
         f"- Path: {project.get('path', '')}\n"
         f"- Status: {project.get('status', '')}\n"
         f"- Purpose: {project.get('purpose', '')}"
+    )
+
+
+def _project_path(project: dict) -> Path | None:
+    raw_path = project.get("path", "").strip()
+    if not raw_path:
+        return None
+
+    path = Path(raw_path).expanduser()
+    if not path.is_absolute():
+        path = ROOT_DIR / path
+    return path
+
+
+def _is_external_project_path(project_path: Path) -> bool:
+    try:
+        project_path.resolve().relative_to(ROOT_DIR.resolve())
+    except ValueError:
+        return True
+    except OSError:
+        return True
+    return False
+
+
+def _format_external_project_state(project: dict) -> str:
+    project_path = _project_path(project)
+    if not project_path or not _is_external_project_path(project_path):
+        return "No external project _ai_state files loaded."
+
+    external_state_dir = project_path / "_ai_state"
+    sections = []
+    for filename in EXTERNAL_PROJECT_STATE_FILES:
+        content = _load_optional_text(external_state_dir / filename)
+        if content is not None:
+            sections.append(f"### {filename}\n\n{content.strip()}")
+
+    if not sections:
+        return f"No external project _ai_state files found at {external_state_dir}."
+
+    return "\n\n".join(sections)
+
+
+def _format_qwen_decision(qwen_decision: dict | None) -> str:
+    if not qwen_decision:
+        return "No Qwen routing decision was provided."
+
+    reason = str(qwen_decision.get("reason", "")).strip() or "Not provided."
+    risk_level = str(qwen_decision.get("risk_level", "")).strip() or "Not provided."
+    agent = str(qwen_decision.get("agent", "")).strip() or "Not provided."
+    return f"- Agent: {agent}\n- Risk level: {risk_level}\n- Reason: {reason}"
+
+
+def _is_evernest_project(project_name: str, project: dict) -> bool:
+    haystack = " ".join(
+        [
+            project_name,
+            str(project.get("name", "")),
+            str(project.get("path", "")),
+            str(project.get("purpose", "")),
+        ]
+    ).lower()
+    return "evernest" in haystack
+
+
+def _objective_mentions_dependency(objective: str) -> bool:
+    lowered = objective.lower()
+    return any(word in lowered for word in ("dependency", "dependencies", "package"))
+
+
+def _extract_relevance_keywords(project_name: str, project: dict, objective: str) -> set[str]:
+    keywords = {
+        match.group(0).lower()
+        for match in re.finditer(r"[a-zA-Z0-9]+", objective)
+        if len(match.group(0)) >= 3 and match.group(0).lower() not in OBJECTIVE_STOPWORDS
+    }
+    if _is_evernest_project(project_name, project):
+        keywords.update(EVERNEST_RELEVANCE_KEYWORDS)
+    return keywords
+
+
+def _is_allowed_project_context_file(path: Path, objective: str) -> bool:
+    if path.suffix.lower() not in ALLOWED_PROJECT_CONTEXT_EXTENSIONS:
+        return False
+    if path.name == "package-lock.json" and not _objective_mentions_dependency(objective):
+        return False
+    if any(part in EXCLUDED_PROJECT_CONTEXT_PARTS for part in path.parts):
+        return False
+    try:
+        if path.stat().st_size > MAX_PROJECT_CONTEXT_FILE_BYTES:
+            return False
+    except OSError:
+        return False
+    return True
+
+
+def _safe_relative_path(path: Path, root: Path) -> str:
+    try:
+        return path.relative_to(root).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+def _project_context_language(path: str) -> str:
+    suffix = Path(path).suffix.lower().lstrip(".")
+    if suffix == "tsx":
+        return "tsx"
+    if suffix == "ts":
+        return "ts"
+    if suffix == "jsx":
+        return "jsx"
+    if suffix == "js":
+        return "js"
+    if suffix in {"md", "mdx"}:
+        return "md"
+    if suffix == "json":
+        return "json"
+    if suffix == "css":
+        return "css"
+    return "text"
+
+
+def _score_project_file(relative_path: str, content: str, keywords: set[str]) -> int:
+    path_lower = relative_path.lower()
+    filename_lower = Path(relative_path).name.lower()
+    content_lower = content.lower()
+    score = 0
+
+    for keyword in keywords:
+        if keyword in filename_lower:
+            score += 90
+        if keyword in path_lower:
+            score += 45
+        matches = content_lower.count(keyword)
+        if matches:
+            score += min(matches, 8) * 3
+
+    for prefix in PROJECT_CONTEXT_PREFERRED_PREFIXES:
+        if path_lower.startswith(prefix):
+            score += 25
+
+    if "/sections/" in path_lower:
+        score += 40
+    if "b2b" in path_lower:
+        score += 220
+    if "b2b" in filename_lower:
+        score += 520
+    if "b2b-partnerships" in path_lower:
+        score += 220
+    if "partner" in path_lower or "partnership" in path_lower:
+        score += 90
+
+    return score
+
+
+def _iter_project_context_candidates(project_root: Path, objective: str):
+    stack = [project_root]
+    while stack:
+        directory = stack.pop()
+        try:
+            children = list(directory.iterdir())
+        except OSError:
+            continue
+
+        for path in children:
+            if path.name in EXCLUDED_PROJECT_CONTEXT_PARTS:
+                continue
+            if path.is_dir():
+                stack.append(path)
+                continue
+            if path.is_file() and _is_allowed_project_context_file(path, objective):
+                yield path
+
+
+def find_relevant_project_files(
+    project_name: str, objective: str, max_files: int = 12
+) -> list[str]:
+    """Return relevant readable project files for an objective, relative to project root."""
+    project = get_project(project_name)
+    project_root = _project_path(project)
+    if not project_root or not project_root.exists():
+        return []
+
+    keywords = _extract_relevance_keywords(project_name, project, objective)
+    scored_files = []
+    for path in _iter_project_context_candidates(project_root, objective):
+        relative_path = _safe_relative_path(path, project_root)
+        content = _load_optional_text(path)
+        if content is None:
+            continue
+        score = _score_project_file(relative_path, content, keywords)
+        if score > 0:
+            scored_files.append((score, len(relative_path), relative_path))
+
+    scored_files.sort(key=lambda item: (-item[0], item[1], item[2]))
+    return [relative_path for _, _, relative_path in scored_files[:max_files]]
+
+
+def load_relevant_project_context(
+    project_name: str, objective: str, max_chars: int = 60000
+) -> str:
+    """Load bounded source context from relevant project files for an agent prompt."""
+    project = get_project(project_name)
+    project_root = _project_path(project)
+    if not project_root or not project_root.exists():
+        return "## Relevant Project Files\n\nNo project path was available for source context."
+
+    files = find_relevant_project_files(project_name, objective)
+    if not files:
+        return "## Relevant Project Files\n\nNo relevant project source files were found."
+
+    sections = ["## Relevant Project Files"]
+    used_chars = len(sections[0]) + 2
+    truncated = False
+
+    for relative_path in files:
+        path = project_root / relative_path
+        content = _load_optional_text(path)
+        if content is None:
+            continue
+
+        language = _project_context_language(relative_path)
+        header = f"\n\n### {relative_path}\n\n```{language}\n"
+        footer = "\n```"
+        remaining = max_chars - used_chars - len(header) - len(footer)
+        if remaining <= 0:
+            truncated = True
+            break
+
+        file_content = content.strip()
+        if len(file_content) > remaining:
+            file_content = file_content[:remaining].rstrip()
+            truncated = True
+
+        section = f"{header}{file_content}{footer}"
+        sections.append(section)
+        used_chars += len(section)
+
+        if truncated:
+            break
+
+    if truncated:
+        sections.append(
+            "\n\n_Context truncated because relevant project files exceeded the context cap._"
+        )
+
+    return "".join(sections)
+
+
+def build_agent_execution_context(
+    project_name: str,
+    objective: str,
+    agent: str,
+    qwen_decision: dict | None = None,
+) -> str:
+    """Build enriched execution context for an approved downstream agent call."""
+    project = get_project(project_name)
+    normalized_agent = agent.strip().lower()
+    role_guidance = AGENT_ROLE_GUIDANCE.get(
+        normalized_agent,
+        f"{normalized_agent} role: follow Jarvis safety rules and the user objective.",
+    )
+    guardrails = "\n".join(f"- {rule}" for rule in GEMINI_CONTEXT_GUARDRAILS)
+    safety_rules = "\n".join(f"- {rule}" for rule in STRICT_SAFETY_RULES)
+    evernest_context = (
+        f"\n\n## EverNest Business Context\n\n{EVERNEST_BUSINESS_CONTEXT.strip()}"
+        if _is_evernest_project(project_name, project)
+        else ""
+    )
+
+    return (
+        "# Jarvis Agent Execution Context\n\n"
+        "## Target Agent\n\n"
+        f"- Agent: {normalized_agent}\n"
+        f"- Role guidance: {role_guidance}\n\n"
+        "## Global Jarvis Constitution\n\n"
+        f"{load_text(str(CONSTITUTION_PATH)).strip()}\n\n"
+        "## Project Registry Entry\n\n"
+        f"{format_project(project)}\n\n"
+        "## Original User Objective\n\n"
+        f"{objective.strip()}\n\n"
+        "## Qwen Routing Decision\n\n"
+        f"{_format_qwen_decision(qwen_decision)}\n\n"
+        "## Project-Specific External _ai_state\n\n"
+        f"{_format_external_project_state(project)}"
+        f"{evernest_context}\n\n"
+        f"{load_relevant_project_context(project_name, objective)}\n\n"
+        "## Gemini Context Guardrails\n\n"
+        f"{guardrails}\n\n"
+        "## Strict Safety Rules\n\n"
+        f"{safety_rules}\n"
     )
 
 
