@@ -9,6 +9,18 @@ import re
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 STATE_DIR = ROOT_DIR / "_ai_state"
+MEMORY_DIR = ROOT_DIR / "memory"
+MEMORY_FILES = [
+    "USER_PROFILE.md",
+    "GLOBAL_PREFERENCES.md",
+    "CODING_STANDARDS.md",
+    "BUSINESS_CONTEXT.md",
+    "AGENT_LESSONS.md",
+    "PROJECT_PATTERNS.md",
+    "USER_NOTES.md",
+]
+USER_NOTES_PATH = MEMORY_DIR / "USER_NOTES.md"
+MAX_MEMORY_CONTEXT_CHARS = 20000
 
 CONSTITUTION_PATH = STATE_DIR / "CONSTITUTION.md"
 CURRENT_STATE_PATH = STATE_DIR / "CURRENT_STATE.md"
@@ -194,6 +206,83 @@ def append_text(path: str, content: str) -> None:
             handle.write(content)
     except OSError as exc:
         raise OSError(f"Could not append to file {file_path}: {exc}") from exc
+
+
+def load_memory_context(max_chars: int = MAX_MEMORY_CONTEXT_CHARS) -> str:
+    """Load and combine persistent memory files into one bounded markdown block.
+
+    Returns a single string suitable for injection into agent prompts. Files
+    that are missing or empty are skipped. The combined output is truncated to
+    max_chars and a truncation notice is appended.
+    """
+    if not MEMORY_DIR.is_dir():
+        return "## Persistent Memory\n\nNo memory directory present at memory/."
+
+    sections: list[str] = ["## Persistent Memory"]
+    used_chars = len(sections[0]) + 2
+    truncated = False
+    found_any = False
+
+    for filename in MEMORY_FILES:
+        path = MEMORY_DIR / filename
+        content = _load_optional_text(path)
+        if content is None:
+            continue
+        body = content.strip()
+        if not body:
+            continue
+
+        found_any = True
+        header = f"\n\n### memory/{filename}\n\n"
+        remaining = max_chars - used_chars - len(header)
+        if remaining <= 0:
+            truncated = True
+            break
+
+        if len(body) > remaining:
+            body = body[:remaining].rstrip()
+            truncated = True
+
+        section = f"{header}{body}"
+        sections.append(section)
+        used_chars += len(section)
+
+        if truncated:
+            break
+
+    if not found_any:
+        return (
+            "## Persistent Memory\n\nNo readable memory files found in memory/."
+        )
+
+    if truncated:
+        sections.append(
+            "\n\n_Memory truncated because combined size exceeded the context cap._"
+        )
+
+    return "".join(sections)
+
+
+def append_user_note(note: str) -> str:
+    """Append a timestamped user note to memory/USER_NOTES.md."""
+    text = note.strip()
+    if not text:
+        raise ValueError("Cannot remember an empty note.")
+
+    MEMORY_DIR.mkdir(parents=True, exist_ok=True)
+    if not USER_NOTES_PATH.exists():
+        USER_NOTES_PATH.write_text(
+            "# User Notes\n\n"
+            "Free-form, timestamped notes the user has explicitly asked Jarvis to "
+            "remember. Append-only.\n",
+            encoding="utf-8",
+        )
+
+    timestamp = _timestamp()
+    entry = f"\n- {timestamp} - {text}\n"
+    with USER_NOTES_PATH.open("a", encoding="utf-8") as handle:
+        handle.write(entry)
+    return timestamp
 
 
 def load_project_registry() -> dict:
@@ -561,6 +650,7 @@ def build_agent_execution_context(
         f"- Role guidance: {role_guidance}\n\n"
         "## Global Jarvis Constitution\n\n"
         f"{load_text(str(CONSTITUTION_PATH)).strip()}\n\n"
+        f"{load_memory_context()}\n\n"
         "## Project Registry Entry\n\n"
         f"{format_project(project)}\n\n"
         "## Original User Objective\n\n"

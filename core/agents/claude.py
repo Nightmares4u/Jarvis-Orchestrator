@@ -16,6 +16,8 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
+from core import state
+
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 RUNS_DIR = ROOT_DIR / "_ai_state" / "runs"
@@ -68,6 +70,7 @@ def build_escalation_prompt(
         "You are Claude Code acting as the senior architecture / complex orchestration\n"
         "worker for Project Jarvis. Qwen has routed this task to you because it is\n"
         "considered complex, ambiguous, or previously failed for a lower-tier worker.\n\n"
+        f"{state.load_memory_context()}\n\n"
         "## Target Project\n\n"
         f"- Project name: {project_name.strip()}\n"
         f"- Project path: {project_path.strip() or 'Not provided.'}\n\n"

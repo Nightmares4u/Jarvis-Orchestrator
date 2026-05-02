@@ -171,6 +171,15 @@ def _create_parser() -> argparse.ArgumentParser:
         "doctor",
         help="Check local Jarvis dependencies (Ollama, Codex, Gemini CLI, env, git).",
     )
+    subparsers.add_parser(
+        "memory",
+        help="Print the persistent memory context loaded from memory/.",
+    )
+    remember_parser = subparsers.add_parser(
+        "remember",
+        help="Append a timestamped note to memory/USER_NOTES.md.",
+    )
+    remember_parser.add_argument("note", help="Free-form text to remember.")
 
     context_parser = subparsers.add_parser(
         "context", help="Print a context packet with a placeholder objective."
@@ -437,9 +446,13 @@ def _route_task(
 
     project = state.get_project(project_name)
     project_path = project.get("path", "").strip()
+    direct_codex_packet = (
+        f"{state.load_memory_context()}\n\n## Qwen Task Packet\n\n"
+        f"{route['task_packet']}"
+    )
 
     try:
-        returncode = codex.launch(route["task_packet"], cwd=project_path or None)
+        returncode = codex.launch(direct_codex_packet, cwd=project_path or None)
     except RuntimeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         state.append_agent_log(f"Route {task_id}: Codex launch failed: {exc}")
@@ -463,6 +476,20 @@ def main(argv: list[str] | None = None) -> int:
             _print_projects_detail()
         elif args.command == "doctor":
             return _print_doctor()
+        elif args.command == "memory":
+            print(state.load_memory_context())
+        elif args.command == "remember":
+            try:
+                timestamp = state.append_user_note(args.note)
+            except ValueError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
+            display_path = state.USER_NOTES_PATH
+            try:
+                display_path = state.USER_NOTES_PATH.relative_to(state.ROOT_DIR)
+            except ValueError:
+                pass
+            print(f"Remembered at {timestamp} -> {display_path}")
         elif args.command == "context":
             print(state.build_context_packet(args.project_name, PLACEHOLDER_OBJECTIVE))
         elif args.command == "task":

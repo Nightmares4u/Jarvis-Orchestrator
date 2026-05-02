@@ -31,6 +31,7 @@ def build_routing_prompt(project_name: str, objective: str) -> str:
         "# Jarvis v0.2 Qwen-First Router Prompt\n\n"
         "You are Qwen running locally through Ollama. You are Jarvis's router only.\n"
         "Choose the best next agent for the objective and return strict JSON only.\n\n"
+        f"{state.load_memory_context()}\n\n"
         "## Allowed Agents\n\n"
         "- gemini: high-context audit or analysis only; no execution is implemented here.\n"
         "- codex: controlled coding worker for scoped implementation and verification.\n"
