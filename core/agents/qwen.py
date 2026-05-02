@@ -26,11 +26,37 @@ def build_routing_prompt(project_name: str, objective: str) -> str:
     agent_guidance = "\n".join(
         f"- {name}: {guidance}" for name, guidance in state.AGENT_ROLE_GUIDANCE.items()
     )
+    selected_project_name = str(project.get("name", project_name)).strip()
+    selected_project_path = str(project.get("path", "")).strip()
+    sandbox_context = (
+        "\n## Sandbox-Web Context\n\n"
+        "- sandbox-web is a disposable test project.\n"
+        "- sandbox-web is not EverNest.\n"
+        "- Edits must be confined to /Users/syedraza/AI/jarvis/projects/sandbox-web.\n\n"
+        if selected_project_name.lower() == "sandbox-web"
+        else ""
+    )
 
     return (
         "# Jarvis v0.2 Qwen-First Router Prompt\n\n"
         "You are Qwen running locally through Ollama. You are Jarvis's router only.\n"
         "Choose the best next agent for the objective and return strict JSON only.\n\n"
+        "## Active Selected Project\n\n"
+        "This is the project the user selected for this route. Treat this as the "
+        "active task context.\n\n"
+        f"{state.format_project(project)}\n\n"
+        "## Project Context Isolation Rules\n\n"
+        f"- Use project name '{selected_project_name}' and project path "
+        f"'{selected_project_path}' as the task context.\n"
+        "- The task_packet must name the selected project and path, not another "
+        "project from memory.\n"
+        "- Do not assume EverNest context unless project_name == \"evernest\".\n"
+        "- Global business memory is background only; it is not the active project "
+        "unless it clearly matches the selected project.\n"
+        "- For sandbox-web, HRM, CRM, Treemate, and other non-EverNest projects, "
+        "do not mention EverNest unless the user explicitly asks for an EverNest "
+        "comparison.\n\n"
+        f"{sandbox_context}"
         f"{state.load_memory_context()}\n\n"
         "## Allowed Agents\n\n"
         "- gemini: high-context audit or analysis only; no execution is implemented here.\n"
