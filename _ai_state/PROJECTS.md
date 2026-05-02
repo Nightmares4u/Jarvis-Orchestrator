@@ -19,3 +19,8 @@ Purpose: study visa consultancy CRM for EN Consultants, later vertical SaaS.
 Path: /Users/syedraza/AI/jarvis/projects/treemate
 Status: planned/import later
 Purpose: separate project profile to be staged after Jarvis baseline.
+
+## sandbox-web
+Path: /Users/syedraza/AI/jarvis/projects/sandbox-web
+Status: test project
+Purpose: disposable static-web project for testing Jarvis routing, edits, reviews, and recovery. Safe for agents to modify or rewrite.

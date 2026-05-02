@@ -101,3 +101,11 @@
 - 2026-05-02T19:26:09+05:00 - Route evernest-20260502192609 for evernest: chose codex (low risk). Reason: The task involves modifying visible website content, which falls under the scope of codex's capabilities.
 
 - 2026-05-02T19:27:58+05:00 - Route evernest-20260502192609: Codex prompt prepared for launch.
+
+- 2026-05-03T00:51:27+05:00 - Route sandbox-web-20260503005127 for sandbox-web: chose codex (low risk). Reason: The task involves adding content to a website, which falls under controlled coding worker responsibilities.
+
+- 2026-05-03T00:51:27+05:00 - Route sandbox-web-20260503005127: launch skipped by user.
+
+- 2026-05-03T00:51:47+05:00 - Route sandbox-web-20260503005147 for sandbox-web: chose claude (medium risk). Reason: The user explicitly asked to use Claude for planning a complex multi-file refactor. This falls under the escalation criteria for tasks that require advanced refactoring or debugging.
+
+- 2026-05-03T00:51:47+05:00 - Route sandbox-web-20260503005147: Claude escalation prompt saved to _ai_state/runs/20260503-005147-claude-prompt.md; awaiting manual launch.

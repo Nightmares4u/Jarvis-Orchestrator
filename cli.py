@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import re
+import shutil
+import subprocess
 import sys
+import urllib.error
+import urllib.request
 from datetime import datetime
+from pathlib import Path
 
 from core import state
-from core.agents import codex, gemini, qwen
+from core.agents import claude, codex, gemini, qwen
 
 
 PLACEHOLDER_OBJECTIVE = "Placeholder objective: prepare context for the next approved task."
@@ -37,6 +44,117 @@ def _print_projects() -> None:
         print()
 
 
+def _print_projects_detail() -> None:
+    """Print project registry entries with path/status/purpose clearly."""
+    projects = state.load_project_registry()
+    if not projects:
+        print("No projects found in _ai_state/PROJECTS.md.")
+        return
+
+    print(f"Jarvis project registry ({len(projects)} entries)\n")
+    for index, project in enumerate(projects.values(), start=1):
+        path = (project.get("path") or "").strip() or "(none)"
+        status = (project.get("status") or "").strip() or "(none)"
+        purpose = (project.get("purpose") or "").strip() or "(none)"
+        path_obj = Path(path).expanduser() if path != "(none)" else None
+        path_exists = bool(path_obj and path_obj.is_dir())
+        exists_label = "exists" if path_exists else "missing"
+
+        print(f"{index}. {project.get('name', '(unnamed)')}")
+        print(f"   Path:    {path}  [{exists_label}]")
+        print(f"   Status:  {status}")
+        print(f"   Purpose: {purpose}")
+        print()
+
+
+def _which(command: str) -> str | None:
+    """Return absolute path of a command, or None when missing."""
+    return shutil.which(command)
+
+
+def _check_ollama_reachable(timeout: float = 2.0) -> tuple[bool, str]:
+    """Probe Ollama's /api/tags. Returns (ok, detail)."""
+    try:
+        request = urllib.request.Request("http://localhost:11434/api/tags")
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            body = response.read().decode("utf-8", errors="replace")
+    except urllib.error.URLError as exc:
+        return False, f"unreachable ({exc.reason})"
+    except (TimeoutError, OSError) as exc:
+        return False, f"unreachable ({exc})"
+
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        return True, "reachable (non-JSON body)"
+
+    models = data.get("models")
+    if not isinstance(models, list):
+        return True, "reachable (no models field)"
+
+    names = [m.get("name", "") for m in models if isinstance(m, dict)]
+    has_qwen = any(name.startswith("qwen2.5-coder:7b") for name in names)
+    detail = f"reachable; {len(names)} models"
+    if has_qwen:
+        detail += "; qwen2.5-coder:7b present"
+    else:
+        detail += "; qwen2.5-coder:7b NOT present"
+    return True, detail
+
+
+def _git_status_short() -> tuple[bool, str]:
+    """Return git porcelain status from the Jarvis repo root."""
+    try:
+        completed = subprocess.run(
+            ["git", "status", "--porcelain", "--branch"],
+            cwd=str(state.ROOT_DIR),
+            text=True,
+            check=False,
+            capture_output=True,
+            timeout=10,
+        )
+    except FileNotFoundError:
+        return False, "git command not found"
+    except subprocess.TimeoutExpired:
+        return False, "git status timed out"
+
+    if completed.returncode != 0:
+        return False, completed.stderr.strip() or "git status failed"
+    return True, completed.stdout.strip() or "(clean)"
+
+
+def _print_doctor() -> int:
+    """Run local Jarvis health checks. No paid APIs are called."""
+    print("Jarvis doctor")
+    print("=============")
+
+    ok, detail = _check_ollama_reachable()
+    print(f"- Ollama (http://localhost:11434): {'OK' if ok else 'FAIL'} - {detail}")
+
+    codex_path = _which("codex")
+    print(f"- codex CLI: {'OK' if codex_path else 'MISSING'} - {codex_path or 'not on PATH'}")
+
+    gemini_path = _which("gemini")
+    print(
+        f"- gemini CLI: {'OK' if gemini_path else 'MISSING'} - "
+        f"{gemini_path or 'not on PATH'}"
+    )
+
+    api_key_present = bool(os.environ.get("GOOGLE_API_KEY"))
+    print(
+        "- GOOGLE_API_KEY: "
+        + ("present (not used by doctor)" if api_key_present else "missing")
+    )
+
+    git_ok, git_detail = _git_status_short()
+    print(f"- Jarvis git status: {'OK' if git_ok else 'FAIL'}")
+    for line in git_detail.splitlines() or ["(clean)"]:
+        print(f"    {line}")
+
+    print("\nNote: doctor does not call paid APIs and does not contact Gemini or OpenAI.")
+    return 0
+
+
 def _create_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Jarvis CLI for project state, context packets, and routing."
@@ -45,6 +163,14 @@ def _create_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser("status", help="Print _ai_state/CURRENT_STATE.md.")
     subparsers.add_parser("projects", help="Print parsed projects from PROJECTS.md.")
+    subparsers.add_parser(
+        "projects-detail",
+        help="Print parsed project registry entries with path/status/purpose clearly.",
+    )
+    subparsers.add_parser(
+        "doctor",
+        help="Check local Jarvis dependencies (Ollama, Codex, Gemini CLI, env, git).",
+    )
 
     context_parser = subparsers.add_parser(
         "context", help="Print a context packet with a placeholder objective."
@@ -269,6 +395,30 @@ def _route_task(
         print(output)
         return _launch_codex_after_gemini(task_id, project_name, objective, output)
 
+    if route["agent"] == "claude":
+        project = state.get_project(project_name)
+        project_path = project.get("path", "").strip()
+        escalation = claude.prepare_escalation(
+            project_name=project.get("name", project_name),
+            project_path=project_path,
+            objective=objective,
+            qwen_decision=route,
+        )
+        prompt_path = escalation["prompt_path"]
+        try:
+            display_prompt_path = prompt_path.relative_to(state.ROOT_DIR)
+        except ValueError:
+            display_prompt_path = prompt_path
+
+        print("\nClaude escalation prepared (no automatic execution).")
+        print(f"Saved Claude prompt: {display_prompt_path}")
+        print(f"Run manually: {escalation['launch_command']}")
+        state.append_agent_log(
+            f"Route {task_id}: Claude escalation prompt saved to "
+            f"_ai_state/runs/{prompt_path.name}; awaiting manual launch."
+        )
+        return 0
+
     approval = input("\nLaunch chosen agent? y/N ").strip().lower()
     if approval != "y":
         print("Launch skipped.")
@@ -277,7 +427,7 @@ def _route_task(
 
     if route["agent"] != "codex":
         print(
-            f"Launch for {route['agent']} is not implemented in Jarvis v0.3. "
+            f"Launch for {route['agent']} is not implemented in Jarvis v0.4. "
             "Packet printed only."
         )
         state.append_agent_log(
@@ -309,6 +459,10 @@ def main(argv: list[str] | None = None) -> int:
             print(state.load_text(str(state.CURRENT_STATE_PATH)).rstrip())
         elif args.command == "projects":
             _print_projects()
+        elif args.command == "projects-detail":
+            _print_projects_detail()
+        elif args.command == "doctor":
+            return _print_doctor()
         elif args.command == "context":
             print(state.build_context_packet(args.project_name, PLACEHOLDER_OBJECTIVE))
         elif args.command == "task":
