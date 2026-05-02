@@ -189,3 +189,8 @@ Objective: audit the sandbox page copy
 Timestamp: 2026-05-03T01:44:11+05:00
 Project: sandbox-web
 Objective: add a small footer note to the sandbox page
+
+## jarvis-20260503020903
+Timestamp: 2026-05-03T02:09:03+05:00
+Project: jarvis
+Objective: Implement v0.9: refactor Gemini review logic out of cli.py into core/review.py and add standard-library parser tests for structured review decisions. Keep CLI behavior unchanged. Do not call external APIs. Do not install packages. Do not commit or push.

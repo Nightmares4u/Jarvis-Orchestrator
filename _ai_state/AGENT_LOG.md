@@ -187,3 +187,13 @@
 - 2026-05-03T02:00:08+05:00 - Review for jarvis saved to _ai_state/runs/20260503-020008-gemini-review.md.
 
 - 2026-05-03T02:00:08+05:00 - Route review-jarvis-20260503020008: Gemini review decision=accept risk=low.
+
+- 2026-05-03T02:09:03+05:00 - Route jarvis-20260503020903 for jarvis: chose codex with model gpt-5.3-codex (fallback gemini / gemini-2.5-flash; low risk). Reason: The task involves refactoring code and adding tests, which is a controlled coding task.
+
+- 2026-05-03T02:12:33+05:00 - Jarvis review refactor in progress: extracting Gemini review helpers from cli.py into core/review.py and adding parser tests.
+
+- 2026-05-03T02:13:50+05:00 - Route jarvis-20260503020903: Codex prompt prepared for launch.
+
+- 2026-05-03T02:14:05+05:00 - Route jarvis-20260503020903: post-Codex Gemini review saved to _ai_state/runs/20260503-021405-gemini-review.md.
+
+- 2026-05-03T02:14:05+05:00 - Route jarvis-20260503020903: Gemini review decision=accept risk=low.
