@@ -14,13 +14,14 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
+from core import model_registry
 from core import state
 from core.agents import claude, codex, gemini, qwen
 
 
 PLACEHOLDER_OBJECTIVE = "Placeholder objective: prepare context for the next approved task."
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 DEFAULT_GEMINI_TIMEOUT_SECONDS = 180
+DEFAULT_REVIEW_TIMEOUT_SECONDS = 300
 GEMINI_REVIEW_DECISIONS = {"accept", "revise", "escalate", "reject"}
 GEMINI_REVIEW_RISK_LEVELS = {"low", "medium", "high"}
 
@@ -33,6 +34,16 @@ def _positive_timeout(value: str) -> int:
     if timeout <= 0:
         raise argparse.ArgumentTypeError("--timeout must be greater than 0.")
     return timeout
+
+
+def _gemini_model_argument(value: str) -> str:
+    model = value.strip()
+    if model not in model_registry.SUPPORTED_GEMINI_MODELS:
+        supported = ", ".join(sorted(model_registry.SUPPORTED_GEMINI_MODELS))
+        raise argparse.ArgumentTypeError(
+            f"unsupported Gemini model '{model}'. Supported models: {supported}."
+        )
+    return model
 
 
 def _print_projects() -> None:
@@ -230,6 +241,14 @@ def _create_parser() -> argparse.ArgumentParser:
         default=DEFAULT_GEMINI_TIMEOUT_SECONDS,
         help="Gemini API timeout in seconds. Defaults to 180.",
     )
+    route_parser.add_argument(
+        "--model",
+        type=_gemini_model_argument,
+        help=(
+            "Override the Gemini model for Gemini execution or post-Codex review. "
+            "Example: gemini-3.1-pro-preview."
+        ),
+    )
     review_group = route_parser.add_mutually_exclusive_group()
     review_group.add_argument(
         "--review-after-codex",
@@ -243,6 +262,24 @@ def _create_parser() -> argparse.ArgumentParser:
         dest="review_after_codex",
         action="store_false",
         help="Skip the post-Codex Gemini review prompt.",
+    )
+
+    review_parser = subparsers.add_parser(
+        "review", help="Ask Gemini to review the current uncommitted project diff."
+    )
+    review_parser.add_argument("project_name", help="Project name from PROJECTS.md.")
+    review_parser.add_argument("objective", help="Objective or review focus.")
+    review_parser.add_argument(
+        "--model",
+        type=_gemini_model_argument,
+        default=gemini.DEFAULT_MODEL,
+        help="Gemini model for review. Defaults to gemini-2.5-flash.",
+    )
+    review_parser.add_argument(
+        "--timeout",
+        type=_positive_timeout,
+        default=DEFAULT_REVIEW_TIMEOUT_SECONDS,
+        help="Gemini API timeout in seconds. Defaults to 300.",
     )
 
     return parser
@@ -269,6 +306,8 @@ def _print_agent_dry_run(agent_prompt: str, route: dict) -> None:
     includes_relevant_files = "## Relevant Project Files" in agent_prompt
     print("\n## Agent Dry Run")
     print(f"Selected agent: {route['agent']}")
+    print(f"Selected model: {route['model']}")
+    print(f"Fallback: {route['fallback_agent']} / {route['fallback_model']}")
     print(f"Approximate prompt character count: {len(agent_prompt)}")
     print(f"Relevant Project Files included: {includes_relevant_files}")
     print("\n## Final Agent Prompt")
@@ -284,12 +323,27 @@ def _apply_explicit_agent_override(objective: str, route: dict) -> dict:
                 return route
             overridden = dict(route)
             overridden["agent"] = agent
+            overridden["model"] = model_registry.default_model_for_agent(agent)
+            fallback_agent, fallback_model = model_registry.default_fallback_for_agent(
+                agent
+            )
+            overridden["fallback_agent"] = fallback_agent
+            overridden["fallback_model"] = fallback_model
             overridden["reason"] = (
                 f"User explicitly requested {agent}; overriding Qwen route "
                 f"from {route['agent']}. Original reason: {route['reason']}"
             )
             return overridden
     return route
+
+
+def _effective_gemini_model(route: dict, model_override: str | None = None) -> str:
+    """Return the Gemini model selected for execution."""
+    if model_override and model_override.strip():
+        return model_override.strip()
+    if route.get("agent") == "gemini" and route.get("model"):
+        return str(route["model"]).strip()
+    return gemini.DEFAULT_MODEL
 
 
 def _approval_prompt_for_agent(agent: str) -> str:
@@ -325,6 +379,11 @@ def _print_git_review_status(git_context: dict) -> None:
         print(
             "\nNote: full diff was truncated for Gemini review "
             f"({git_context.get('original_diff_chars')} chars collected)."
+        )
+    if git_context.get("untracked_content_truncated"):
+        print(
+            "\nNote: untracked/new file contents were truncated for Gemini review "
+            f"({git_context.get('original_untracked_content_chars')} chars collected)."
         )
 
 
@@ -384,6 +443,8 @@ def _build_gemini_diff_review_prompt(
         f"```text\n{git_context.get('git_diff_stat') or '(no diff)'}\n```\n\n"
         "## Diff Truncation\n\n"
         f"{truncation_note}\n\n"
+        f"{git_context.get('untracked_file_contents') or '## Untracked/New File Contents'}"
+        "\n\n"
         "## Git Diff\n\n"
         f"```diff\n{git_context.get('git_diff') or '(no diff)'}\n```\n"
     )
@@ -484,7 +545,7 @@ def _build_codex_revision_prompt(
     return (
         "# Jarvis v0.7 Codex Revision Prompt\n\n"
         "You are Codex CLI acting as the controlled coding worker for Project Jarvis.\n"
-        "Gemini reviewed the previous Codex diff and requested a scoped revision.\n"
+        "Gemini reviewed the current project changes and requested a scoped revision.\n"
         "Do not broaden the work beyond the original objective and required changes.\n\n"
         f"{state.load_memory_context()}\n\n"
         "## Target Project\n\n"
@@ -500,6 +561,8 @@ def _build_codex_revision_prompt(
         f"```text\n{git_context.get('git_status_short') or '(clean)'}\n```\n\n"
         "## Current Git Diff --stat\n\n"
         f"```text\n{git_context.get('git_diff_stat') or '(no diff)'}\n```\n\n"
+        f"{git_context.get('untracked_file_contents') or '## Untracked/New File Contents'}"
+        "\n\n"
         "## Current Git Diff\n\n"
         f"```diff\n{git_context.get('git_diff') or '(no diff)'}\n```\n\n"
         "## Revision Instructions\n\n"
@@ -599,6 +662,8 @@ def _handle_gemini_review_decision(
             f"{output.strip()}\n\n"
             "## Reviewed Git Diff\n\n"
             f"```diff\n{git_context.get('git_diff') or '(no diff)'}\n```"
+            "\n\n"
+            f"{git_context.get('untracked_file_contents') or '## Untracked/New File Contents'}"
         )
         escalation = claude.prepare_escalation(
             project_name=project_name,
@@ -640,6 +705,7 @@ def _maybe_review_codex_changes_with_gemini(
     codex_output: str,
     timeout: int,
     review_after_codex: bool | None,
+    gemini_model: str,
 ) -> int:
     """Collect target diff and optionally ask Gemini to review Codex output."""
     git_context = state.collect_project_git_review_context(project_path)
@@ -677,11 +743,9 @@ def _maybe_review_codex_changes_with_gemini(
 
     try:
         print("Calling Gemini API for Codex diff review...")
-        print(f"Model: {DEFAULT_GEMINI_MODEL}")
+        print(f"Model: {gemini_model}")
         print(f"Timeout seconds: {timeout}")
-        output = gemini.run_gemini(
-            review_prompt, model=DEFAULT_GEMINI_MODEL, timeout=timeout
-        )
+        output = gemini.run_gemini(review_prompt, model=gemini_model, timeout=timeout)
     except gemini.GeminiTimeoutError as exc:
         print(f"Gemini API timed out after {timeout} seconds.", file=sys.stderr)
         state.append_agent_log(
@@ -716,6 +780,99 @@ def _maybe_review_codex_changes_with_gemini(
     )
 
 
+def _review_current_diff(
+    project_name: str,
+    objective: str,
+    model: str = gemini.DEFAULT_MODEL,
+    timeout: int = DEFAULT_REVIEW_TIMEOUT_SECONDS,
+) -> int:
+    """Review the current uncommitted project diff without launching Codex."""
+    project = state.get_project(project_name)
+    project_path = project.get("path", "").strip()
+    git_context = state.collect_project_git_review_context(project_path)
+    _print_git_review_status(git_context)
+
+    untracked_contents = git_context.get("untracked_file_contents") or ""
+    has_untracked_contents = "### " in untracked_contents
+    print(
+        "\nUntracked/new file contents: "
+        + ("included" if has_untracked_contents else "none")
+    )
+
+    approval = input("\nReview current diff with Gemini? y/N ").strip().lower()
+    if approval != "y":
+        print("Gemini review skipped.")
+        state.append_agent_log(
+            f"Review for {project.get('name', project_name)} skipped by user."
+        )
+        return 0
+
+    if not git_context.get("is_git_project"):
+        print("Gemini review skipped because git context is unavailable.")
+        state.append_agent_log(
+            f"Review for {project.get('name', project_name)} skipped; "
+            "git context unavailable."
+        )
+        return 0
+
+    review_route = {
+        "agent": "gemini",
+        "model": model,
+        "fallback_agent": "codex",
+        "fallback_model": model_registry.default_model_for_agent("codex"),
+        "risk_level": "medium",
+        "reason": "Standalone review of the current uncommitted working tree diff.",
+        "task_packet": objective.strip(),
+    }
+    review_prompt = _build_gemini_diff_review_prompt(
+        project_name=project.get("name", project_name),
+        project_path=project_path,
+        objective=objective,
+        route=review_route,
+        codex_output="Standalone review command; no new Codex execution in this run.",
+        git_context=git_context,
+    )
+
+    try:
+        print("Calling Gemini API for current diff review...")
+        print(f"Model: {model}")
+        print(f"Timeout seconds: {timeout}")
+        output = gemini.run_gemini(review_prompt, model=model, timeout=timeout)
+    except gemini.GeminiTimeoutError as exc:
+        print(f"Gemini API timed out after {timeout} seconds.", file=sys.stderr)
+        state.append_agent_log(
+            f"Review for {project.get('name', project_name)} timed out: {exc}"
+        )
+        return 1
+    except gemini.GeminiError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        state.append_agent_log(
+            f"Review for {project.get('name', project_name)} failed: {exc}"
+        )
+        return 1
+
+    run_filename = f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-gemini-review.md"
+    run_path = state.STATE_DIR / "runs" / run_filename
+    state.append_text(str(run_path), output.rstrip() + "\n")
+    state.append_agent_log(
+        f"Review for {project.get('name', project_name)} saved to "
+        f"_ai_state/runs/{run_filename}."
+    )
+
+    print("\nGemini review:")
+    print(output)
+    review_id = f"review-{project.get('name', project_name)}-{datetime.now().strftime('%Y%m%d%H%M%S')}"
+    return _handle_gemini_review_decision(
+        task_id=review_id,
+        project_name=project.get("name", project_name),
+        project_path=project_path,
+        objective=objective,
+        route=review_route,
+        output=output,
+        git_context=git_context,
+    )
+
+
 def _launch_codex_after_gemini(
     task_id: str,
     project_name: str,
@@ -724,6 +881,7 @@ def _launch_codex_after_gemini(
     route: dict,
     timeout: int,
     review_after_codex: bool | None,
+    gemini_model: str,
 ) -> int:
     """Ask for explicit approval, then hand Gemini output to Codex."""
     approval = input("\nLaunch Codex with Gemini output? y/N ").strip().lower()
@@ -764,6 +922,7 @@ def _launch_codex_after_gemini(
         codex_output=codex.get_last_output(),
         timeout=timeout,
         review_after_codex=review_after_codex,
+        gemini_model=gemini_model,
     )
     if review_returncode != 0:
         return review_returncode
@@ -777,6 +936,7 @@ def _route_task(
     dry_run_agent: bool = False,
     timeout: int = DEFAULT_GEMINI_TIMEOUT_SECONDS,
     review_after_codex: bool | None = None,
+    model_override: str | None = None,
 ) -> int:
     """Run the Qwen-first routing workflow."""
     prompt = qwen.build_routing_prompt(project_name, objective)
@@ -803,14 +963,25 @@ def _route_task(
         return 1
 
     route = _apply_explicit_agent_override(objective, route)
+    gemini_model = _effective_gemini_model(route, model_override)
     task_id = state.create_task(project_name, objective)
     state.append_agent_log(
         "Route "
         f"{task_id} for {project_name}: chose {route['agent']} "
-        f"({route['risk_level']} risk). Reason: {route['reason']}"
+        f"with model {route['model']} "
+        f"(fallback {route['fallback_agent']} / {route['fallback_model']}; "
+        f"{route['risk_level']} risk). Reason: {route['reason']}"
     )
+    if model_override:
+        state.append_agent_log(
+            f"Route {task_id}: Gemini model override set to {gemini_model}."
+        )
 
     print(f"Chosen agent: {route['agent']}")
+    print(f"Chosen model: {route['model']}")
+    print(f"Fallback: {route['fallback_agent']} / {route['fallback_model']}")
+    if model_override:
+        print(f"Gemini model override: {gemini_model}")
     print(f"Reason: {route['reason']}")
     print(f"Risk level: {route['risk_level']}")
     print("\nTask packet:")
@@ -825,7 +996,7 @@ def _route_task(
         return 0
 
     if route["agent"] == "gemini":
-        print(f"\nChosen Gemini model: {DEFAULT_GEMINI_MODEL}")
+        print(f"\nChosen Gemini model: {gemini_model}")
         approval = input(f"{_approval_prompt_for_agent(route['agent'])} ").strip().lower()
         if approval != "y":
             print("Gemini call skipped.")
@@ -835,10 +1006,10 @@ def _route_task(
         try:
             gemini_prompt = _build_final_agent_prompt(project_name, objective, route)
             print("Calling Gemini API...")
-            print(f"Model: {DEFAULT_GEMINI_MODEL}")
+            print(f"Model: {gemini_model}")
             print(f"Timeout seconds: {timeout}")
             output = gemini.run_gemini(
-                gemini_prompt, model=DEFAULT_GEMINI_MODEL, timeout=timeout
+                gemini_prompt, model=gemini_model, timeout=timeout
             )
         except gemini.GeminiTimeoutError as exc:
             print(f"Gemini API timed out after {timeout} seconds.", file=sys.stderr)
@@ -866,6 +1037,7 @@ def _route_task(
             route,
             timeout,
             review_after_codex,
+            gemini_model,
         )
 
     if route["agent"] == "claude":
@@ -932,6 +1104,7 @@ def _route_task(
         codex_output=codex.get_last_output(),
         timeout=timeout,
         review_after_codex=review_after_codex,
+        gemini_model=gemini_model,
     )
     if review_returncode != 0:
         return review_returncode
@@ -986,6 +1159,14 @@ def main(argv: list[str] | None = None) -> int:
                 args.dry_run_agent,
                 args.timeout,
                 args.review_after_codex,
+                args.model,
+            )
+        elif args.command == "review":
+            return _review_current_diff(
+                args.project_name,
+                args.objective,
+                args.model,
+                args.timeout,
             )
         else:
             parser.error(f"Unknown command: {args.command}")

@@ -153,3 +153,37 @@
 - 2026-05-03T01:34:56+05:00 - Route sandbox-web-20260503013343: post-Codex Gemini review saved to _ai_state/runs/20260503-013456-gemini-review.md.
 
 - 2026-05-03T01:34:56+05:00 - Route sandbox-web-20260503013343: Gemini review decision=accept risk=low.
+
+- 2026-05-03T01:39:38+05:00 - Route jarvis-20260503013938 for jarvis: chose codex (low risk). Reason: The task involves adding a new file (MODEL_ROUTING.md) and updating the Qwen routing schema, which requires controlled coding and verification.
+
+- 2026-05-03T01:43:22+05:00 - Route sandbox-web-20260503014322 for sandbox-web: chose gemini with model gemini-2.5-flash (fallback codex / gpt-5.3-codex; low risk). Reason: The task involves auditing the copy on a static webpage, which is a high-context analysis and reasoning task.
+
+- 2026-05-03T01:43:22+05:00 - Route sandbox-web-20260503014322: Gemini model overridden to gemini-3.1-pro-preview.
+
+- 2026-05-03T01:43:22+05:00 - Route sandbox-web-20260503014322: dry-run agent prompt built for gemini.
+
+- 2026-05-03T01:44:11+05:00 - Route sandbox-web-20260503014411 for sandbox-web: chose codex with model gpt-5.3-codex (fallback gemini / gemini-2.5-flash; low risk). Reason: The task involves editing visible website content, which falls under the scope of controlled coding.
+
+- 2026-05-03T01:44:11+05:00 - Route sandbox-web-20260503014411: dry-run agent prompt built for codex.
+
+- 2026-05-03T01:45:05+05:00 - Jarvis v0.8 model routing implemented: added MODEL_ROUTING memory, model/fallback route fields, Gemini --model override, and model choice logging.
+
+- 2026-05-03T01:45:28+05:00 - Route jarvis-20260503013938: Codex prompt prepared for launch.
+
+- 2026-05-03T01:45:59+05:00 - Route jarvis-20260503013938: post-Codex Gemini review saved to _ai_state/runs/20260503-014559-gemini-review.md.
+
+- 2026-05-03T01:45:59+05:00 - Route jarvis-20260503013938: Gemini review decision=revise risk=medium.
+
+- 2026-05-03T01:47:05+05:00 - Route jarvis-20260503013938: Codex revision prompt saved to _ai_state/runs/20260503-014705-codex-revision-prompt.md; awaiting manual launch.
+
+- 2026-05-03T01:53:33+05:00 - Review for jarvis skipped by user.
+
+- 2026-05-03T01:54:30+05:00 - Review for jarvis saved to _ai_state/runs/20260503-015430-gemini-review.md.
+
+- 2026-05-03T01:54:30+05:00 - Route review-jarvis-20260503015430: Gemini review decision=revise risk=medium.
+
+- 2026-05-03T01:55:30+05:00 - Route review-jarvis-20260503015430: Codex revision prompt saved to _ai_state/runs/20260503-015530-codex-revision-prompt.md; awaiting manual launch.
+
+- 2026-05-03T02:00:08+05:00 - Review for jarvis saved to _ai_state/runs/20260503-020008-gemini-review.md.
+
+- 2026-05-03T02:00:08+05:00 - Route review-jarvis-20260503020008: Gemini review decision=accept risk=low.

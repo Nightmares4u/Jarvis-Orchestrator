@@ -7,17 +7,39 @@ import os
 import urllib.error
 import urllib.request
 
+from core import model_registry
 from core import state
 
 
 OLLAMA_GENERATE_URL = "http://localhost:11434/api/generate"
 DEFAULT_MODEL = "qwen2.5-coder:7b"
-VALID_AGENTS = {"gemini", "codex", "claude", "qwen"}
+VALID_AGENTS = {"gemini", "codex", "claude", "qwen", "hermes"}
 VALID_RISK_LEVELS = {"low", "medium", "high"}
+ROUTE_STRING_FIELDS = (
+    "agent",
+    "model",
+    "fallback_agent",
+    "fallback_model",
+    "reason",
+    "risk_level",
+    "task_packet",
+)
 
 
 class QwenError(RuntimeError):
     """Raised when local Qwen routing cannot complete."""
+
+
+def _normalize_model_for_agent(agent: str, model: object) -> str:
+    """Return a supported model for the agent, defaulting invalid labels."""
+    default_model = model_registry.default_model_for_agent(agent)
+    if not isinstance(model, str) or not model.strip():
+        return default_model
+
+    normalized_model = model.strip()
+    if model_registry.is_supported_model_for_agent(agent, normalized_model):
+        return normalized_model
+    return default_model
 
 
 def build_routing_prompt(project_name: str, objective: str) -> str:
@@ -38,9 +60,10 @@ def build_routing_prompt(project_name: str, objective: str) -> str:
     )
 
     return (
-        "# Jarvis v0.2 Qwen-First Router Prompt\n\n"
+        "# Jarvis v0.8 Qwen-First Router Prompt\n\n"
         "You are Qwen running locally through Ollama. You are Jarvis's router only.\n"
-        "Choose the best next agent for the objective and return strict JSON only.\n\n"
+        "Choose the best next agent and model tier for the objective. Return strict "
+        "JSON only.\n\n"
         "## Active Selected Project\n\n"
         "This is the project the user selected for this route. Treat this as the "
         "active task context.\n\n"
@@ -62,7 +85,23 @@ def build_routing_prompt(project_name: str, objective: str) -> str:
         "- gemini: high-context audit or analysis only; no execution is implemented here.\n"
         "- codex: controlled coding worker for scoped implementation and verification.\n"
         "- claude: complex refactor/debug escalation only; no execution is implemented here.\n"
-        "- qwen: local state or routing task that does not require external execution.\n\n"
+        "- qwen: local state or routing task that does not require external execution.\n"
+        "- hermes: future orchestration design note only; no runtime is implemented here.\n\n"
+        "## Model Tier Rules\n\n"
+        "- qwen uses qwen2.5-coder:7b for local routing and state writing.\n"
+        "- codex uses gpt-5.3-codex for scoped code execution and verification.\n"
+        "- gemini uses gemini-2.5-flash by default for audits, reviews, analysis, "
+        "and task-packet generation.\n"
+        "- gemini may use gemini-3.1-pro-preview for high-context, high-risk, or "
+        "cross-system analysis.\n"
+        "- claude uses claude-sonnet for manual escalation by default; use "
+        "claude-opus only for the hardest manual escalation packets.\n"
+        "- gpt-5.5-medium and gpt-5.5-high are future GPT tiers only. Do not choose "
+        "them as executable models because GPT execution is not implemented.\n"
+        "- hermes-agent is a future orchestrator only. Do not choose hermes unless "
+        "the user is explicitly asking for a future routing packet or design note.\n"
+        "- Always include fallback_agent and fallback_model. They describe the next "
+        "manual fallback path and do not authorize execution.\n\n"
         "## Explicit Routing Rules\n\n"
         "- If the user explicitly asks to use a named supported agent, choose that "
         "agent unless the request violates the safety rules or the agent is not "
@@ -89,7 +128,10 @@ def build_routing_prompt(project_name: str, objective: str) -> str:
         "not be an object, array, or nested JSON value. Escape newlines inside that string "
         "as needed.\n\n"
         "{\n"
-        '  "agent": "gemini" | "codex" | "claude" | "qwen",\n'
+        '  "agent": "gemini" | "codex" | "claude" | "qwen" | "hermes",\n'
+        '  "model": "model-name",\n'
+        '  "fallback_agent": "gemini" | "codex" | "claude" | "qwen" | "hermes" | "none",\n'
+        '  "fallback_model": "model-name-or-none",\n'
         '  "reason": "...",\n'
         '  "risk_level": "low" | "medium" | "high",\n'
         '  "task_packet": "..."\n'
@@ -164,12 +206,12 @@ def parse_route(raw_output: str) -> dict:
     if not isinstance(route, dict):
         raise ValueError("Qwen JSON must be an object.")
 
-    required = {"agent", "reason", "risk_level", "task_packet"}
-    missing = sorted(required - set(route))
+    backward_compatible_required = {"agent", "reason", "risk_level", "task_packet"}
+    missing = sorted(backward_compatible_required - set(route))
     if missing:
         raise ValueError(f"Qwen JSON missing required keys: {', '.join(missing)}")
 
-    for key in required:
+    for key in backward_compatible_required:
         if not isinstance(route.get(key), str) or not route[key].strip():
             raise ValueError(f"Qwen JSON field '{key}' must be a non-empty string.")
         route[key] = route[key].strip()
@@ -181,5 +223,31 @@ def parse_route(raw_output: str) -> dict:
         raise ValueError(f"Unsupported agent from Qwen: {route['agent']}")
     if route["risk_level"] not in VALID_RISK_LEVELS:
         raise ValueError(f"Unsupported risk level from Qwen: {route['risk_level']}")
+
+    route["model"] = _normalize_model_for_agent(route["agent"], route.get("model"))
+
+    fallback_agent, fallback_model = model_registry.default_fallback_for_agent(
+        route["agent"]
+    )
+    if not isinstance(route.get("fallback_agent"), str) or not route[
+        "fallback_agent"
+    ].strip():
+        route["fallback_agent"] = fallback_agent
+    else:
+        route["fallback_agent"] = route["fallback_agent"].strip().lower()
+
+    if not isinstance(route.get("fallback_model"), str) or not route[
+        "fallback_model"
+    ].strip():
+        route["fallback_model"] = fallback_model
+    else:
+        route["fallback_model"] = route["fallback_model"].strip()
+
+    if route["fallback_agent"] not in VALID_AGENTS | {"none"}:
+        raise ValueError(
+            f"Unsupported fallback agent from Qwen: {route['fallback_agent']}"
+        )
+
+    route = {key: route[key] for key in ROUTE_STRING_FIELDS}
 
     return route

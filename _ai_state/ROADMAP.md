@@ -1,13 +1,12 @@
 # Jarvis Roadmap
 
 This file is the long-arc plan for Jarvis. It is **not** an implementation
-queue — features below are intentionally not built yet. Each milestone has an
-"add when" criterion so we do not build infrastructure ahead of the demand
-that would justify it.
+queue. Each milestone should stay small enough to verify before the next layer
+is added.
 
 Status legend:
 
-- `current` = shipped at the time this file was written
+- `shipped` = implemented on the development line
 - `next` = the next planned increment
 - `deferred` = on the roadmap but explicitly not now
 
@@ -21,131 +20,81 @@ Status legend:
 - v0.3.2 — relevant project file loading scoped to the objective
 - v0.4 — Gemini-to-Codex handoff
 - v0.4.2 — non-interactive Codex execution via `codex exec`
+- v0.5 — persistent memory layer injected into Qwen, Gemini, Codex, and Claude packets
+- v0.6 — Gemini review after Codex execution, including project git status/diff capture
+- v0.7 — structured Gemini review decisions (`accept`, `revise`, `escalate`, `reject`)
+- v0.8 — model registry and tiered routing metadata
 
-The v0.4.x line is considered the calibration baseline. EverNest was used as
-the calibration project. From now on, `projects/sandbox-web/` is the default
-test surface; EverNest must not be touched without explicit approval.
+The v0.4.x line was the calibration baseline. `projects/sandbox-web/` is the
+default safe test surface; EverNest must not be touched without explicit
+approval.
 
 ---
 
-## v0.5 — Memory layer (next)
+## v0.9 — Review Core Refactor And Parser Tests (next)
 
-Goal: give Jarvis enough cross-run memory that it stops re-discovering the same
-facts about a project on every routing pass.
+Goal: move the review-specific CLI helpers into a focused core module and add
+tests around the structured decision parser before adding larger workflow
+machinery.
 
 Scope:
 
-- A small key/value store for per-project facts (file paths, brand context,
-  prior failure notes) saved to `_ai_state/memory/<project>.md`.
-- A `memory show <project>` and `memory note <project> "<fact>"` CLI surface.
-- `build_agent_execution_context` reads project memory and adds it as a
-  bounded section in agent prompts.
-- No external services. Plain markdown files.
+- Extract Gemini review prompt building, JSON decision parsing, and revision
+  prompt construction from `cli.py` into `core/review.py`.
+- Add parser tests for valid decisions, malformed JSON, missing keys, invalid
+  decision values, and invalid risk levels.
+- Keep the CLI behavior unchanged while reducing `cli.py` size.
+- Keep all tests standard-library only unless explicitly approved otherwise.
 
-Add when:
-
-- We notice we are re-typing the same context block for the same project
-  more than twice across sessions, or
-- An agent has misunderstood project intent at least once because Jarvis
-  did not surface a known fact.
-
-Out of scope: vector search, embeddings, semantic retrieval. Markdown-only.
+Out of scope: changing agent routing behavior, launching Gemini in tests, or
+adding new workflow infrastructure.
 
 ---
 
-## v0.6 — Claude escalation execution
+## v1.0 — LangGraph Durable Workflow
 
-Goal: turn the existing Claude escalation **scaffold** (v0.4.x — packet saved,
-manual launch) into an actual non-interactive Claude run, mirroring the
-`codex exec` shape.
-
-Scope:
-
-- Detect a usable `claude` CLI command (or SDK path) and a non-interactive run
-  mode.
-- Capture Claude output to `_ai_state/runs/YYYYMMDD-HHMMSS-claude-output.md`.
-- Same approval prompt model as Codex (explicit y/N before launch).
-- Honor strict safety rules in `core/agents/claude.py`.
-
-Add when:
-
-- A real task has been routed to Claude at least twice and the manual
-  launch step is the actual bottleneck, AND
-- The Claude CLI / SDK has a stable non-interactive entry point we can rely on.
-
-Out of scope until v0.6 lands: parallel Codex+Claude runs, automatic
-retry-with-Claude after a Codex failure.
-
----
-
-## v0.7 — Gemini review after Codex edits
-
-Goal: close the loop. After Codex completes an edit, optionally hand the diff
-to Gemini for an independent review before the user merges.
-
-Scope:
-
-- Capture `git diff` from the project after Codex completes successfully.
-- Build a Gemini review packet (objective + diff + project guardrails).
-- Call Gemini with explicit user approval, save output to `_ai_state/runs/`.
-- Surface the review summary inline before the user accepts the change.
-
-Add when:
-
-- Codex has produced at least one subtly-wrong edit that a human caught, and
-- The user is willing to spend the Gemini API call per edit.
-
-Out of scope: auto-revert on bad review, multi-round Codex/Gemini negotiation.
-
----
-
-## v0.8 — LangGraph durable workflow
-
-Goal: replace the linear `cli.py` route flow with a durable, resumable
-state machine so a long workflow (audit -> plan -> edit -> review -> verify)
-can survive a crash or interruption.
+Goal: wrap the stable route -> execute -> review loop in a durable, resumable
+workflow so longer tasks can survive interruption.
 
 Scope:
 
 - Introduce LangGraph as the orchestration layer.
-- Each node = one agent action (qwen route, gemini audit, codex exec, claude
-  escalate, gemini review).
-- Persist node state to `_ai_state/graph/` so a run can be resumed.
-- Retain every existing CLI command — LangGraph wraps them, not replaces them.
+- Each node = one agent action (Qwen route, Gemini audit/review, Codex exec,
+  Claude escalation packet, review decision handling).
+- Persist node state under `_ai_state/graph/` so a run can be resumed.
+- Retain every existing CLI command; LangGraph wraps the stable commands, not
+  replaces them.
 
 Add when:
 
-- We have at least three multi-step flows that we run repeatedly and would
-  benefit from resume-on-crash, and
-- v0.5 (memory) and v0.7 (review) are stable, because they will be graph
-  nodes.
+- v0.9 has review parser coverage, and
+- the current linear flow has been exercised enough to know which states need
+  durable recovery.
 
-Out of scope until v0.8: fanning out to multiple agents in parallel (still
-violates the "no parallel edits" rule unless we explicitly relax it).
+Out of scope until v1.0: fanning out to multiple agents in parallel. The
+"no parallel edits" rule remains active unless explicitly relaxed.
 
 ---
 
-## v0.9 — Hermes Agent memory/preferences integration
+## Later — Hermes Agent Memory/Preferences Integration
 
-Goal: give Jarvis a per-user preference and session layer that survives
-across projects (tone, redlines, "always do X", "never do Y").
+Goal: add a per-user preference and session layer after the review core is
+tested and durable workflow boundaries are clearer.
 
 Scope:
 
 - A Hermes-shaped client that reads and writes user-level preferences.
 - Inject preferences into the global context block consumed by Qwen, Gemini,
   Codex, and Claude.
-- `prefs show` / `prefs set` / `prefs forget` CLI surface, mirroring v0.5
-  memory.
+- `prefs show` / `prefs set` / `prefs forget` CLI surface.
 
 Add when:
 
-- v0.5 project memory is in active use (otherwise we are building a memory
-  layer on top of nothing), and
-- We find ourselves repeating the same "do X / avoid Y" instruction across
-  projects more than three times.
+- v0.9 review refactor/tests are complete, and
+- v1.0 durable workflow design has identified where preferences should be
+  loaded, mutated, and persisted.
 
-Out of scope until v0.9: cross-user / team-shared preferences.
+Out of scope until then: cross-user / team-shared preferences.
 
 ---
 

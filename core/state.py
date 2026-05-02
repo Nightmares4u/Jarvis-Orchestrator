@@ -18,11 +18,13 @@ MEMORY_FILES = [
     "BUSINESS_CONTEXT.md",
     "AGENT_LESSONS.md",
     "PROJECT_PATTERNS.md",
+    "MODEL_ROUTING.md",
     "USER_NOTES.md",
 ]
 USER_NOTES_PATH = MEMORY_DIR / "USER_NOTES.md"
 MAX_MEMORY_CONTEXT_CHARS = 20000
 MAX_GEMINI_REVIEW_DIFF_CHARS = 60000
+MAX_GEMINI_REVIEW_UNTRACKED_CHARS = 40000
 
 CONSTITUTION_PATH = STATE_DIR / "CONSTITUTION.md"
 CURRENT_STATE_PATH = STATE_DIR / "CURRENT_STATE.md"
@@ -47,6 +49,21 @@ ALLOWED_PROJECT_CONTEXT_EXTENSIONS = {
     ".css",
     ".txt",
 }
+ALLOWED_REVIEW_UNTRACKED_EXTENSIONS = {
+    ".py",
+    ".md",
+    ".txt",
+    ".json",
+    ".toml",
+    ".yaml",
+    ".yml",
+    ".js",
+    ".ts",
+    ".tsx",
+    ".jsx",
+    ".css",
+    ".html",
+}
 EXCLUDED_PROJECT_CONTEXT_PARTS = {
     ".git",
     "node_modules",
@@ -56,6 +73,15 @@ EXCLUDED_PROJECT_CONTEXT_PARTS = {
     "out",
     "coverage",
     "public",
+}
+EXCLUDED_REVIEW_UNTRACKED_PARTS = {
+    "__pycache__",
+    ".git",
+    "node_modules",
+    ".next",
+    "dist",
+    "build",
+    "out",
 }
 MAX_PROJECT_CONTEXT_FILE_BYTES = 250 * 1024
 PROJECT_CONTEXT_PREFERRED_PREFIXES = (
@@ -120,6 +146,10 @@ AGENT_ROLE_GUIDANCE = {
     "qwen": (
         "Qwen role: local dispatcher and state writer. Log facts, preserve state, "
         "and do not make unsupported product or architecture judgments."
+    ),
+    "hermes": (
+        "Hermes role: future orchestration layer. Prepare design notes only; "
+        "runtime execution is not implemented."
     ),
 }
 
@@ -394,9 +424,128 @@ def _run_project_git_command(project_path: Path, command: list[str]) -> tuple[bo
     return True, output
 
 
+def _empty_git_review_context(project_path: str, error: str) -> dict:
+    return {
+        "project_path": project_path,
+        "is_git_project": False,
+        "error": error,
+        "git_status_short": "",
+        "git_diff_stat": "",
+        "git_diff": "",
+        "diff_truncated": False,
+        "original_diff_chars": 0,
+        "untracked_file_contents": "## Untracked/New File Contents\n\n(none)",
+        "untracked_content_truncated": False,
+        "original_untracked_content_chars": 0,
+    }
+
+
+def _is_allowed_review_untracked_file(path: Path) -> bool:
+    if path.name == ".env" or path.name.startswith(".env."):
+        return False
+    if path.suffix.lower() not in ALLOWED_REVIEW_UNTRACKED_EXTENSIONS:
+        return False
+    if any(part in EXCLUDED_REVIEW_UNTRACKED_PARTS for part in path.parts):
+        return False
+    return True
+
+
+def _iter_untracked_review_files(project_path: Path, status_output: str):
+    for line in status_output.splitlines():
+        if not line.startswith("?? "):
+            continue
+
+        raw_relative_path = line[3:].strip()
+        if not raw_relative_path:
+            continue
+        if raw_relative_path.startswith('"') and raw_relative_path.endswith('"'):
+            raw_relative_path = raw_relative_path[1:-1]
+
+        candidate = project_path / raw_relative_path
+        if candidate.is_dir():
+            stack = [candidate]
+            while stack:
+                directory = stack.pop()
+                try:
+                    children = list(directory.iterdir())
+                except OSError:
+                    continue
+                for child in children:
+                    if child.name in EXCLUDED_REVIEW_UNTRACKED_PARTS:
+                        continue
+                    if child.is_dir():
+                        stack.append(child)
+                    elif child.is_file() and _is_allowed_review_untracked_file(child):
+                        yield child
+            continue
+
+        if candidate.is_file() and _is_allowed_review_untracked_file(candidate):
+            yield candidate
+
+
+def _load_untracked_file_contents(
+    project_path: Path,
+    status_output: str,
+    max_chars: int,
+) -> dict:
+    sections = ["## Untracked/New File Contents"]
+    used_chars = len(sections[0]) + 2
+    original_chars = 0
+    truncated = False
+    found_any = False
+    seen_paths: set[str] = set()
+
+    for path in _iter_untracked_review_files(project_path, status_output):
+        relative_path = _safe_relative_path(path, project_path)
+        if relative_path in seen_paths:
+            continue
+        seen_paths.add(relative_path)
+
+        try:
+            content = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+
+        found_any = True
+        language = _project_context_language(relative_path)
+        header = f"\n\n### {relative_path}\n\n```{language}\n"
+        footer = "\n```"
+        file_body = content.strip()
+        original_chars += len(header) + len(file_body) + len(footer)
+        remaining = max_chars - used_chars - len(header) - len(footer)
+        if remaining <= 0:
+            truncated = True
+            break
+
+        if len(file_body) > remaining:
+            file_body = file_body[:remaining].rstrip()
+            truncated = True
+
+        section = f"{header}{file_body}{footer}"
+        sections.append(section)
+        used_chars += len(section)
+        if truncated:
+            break
+
+    if not found_any:
+        sections.append("\n\n(none)")
+
+    if truncated:
+        sections.append(
+            "\n\n_Untracked/new file contents truncated because they exceeded the context cap._"
+        )
+
+    return {
+        "untracked_file_contents": "".join(sections),
+        "untracked_content_truncated": truncated,
+        "original_untracked_content_chars": original_chars,
+    }
+
+
 def collect_project_git_review_context(
     project_path: str,
     max_diff_chars: int = MAX_GEMINI_REVIEW_DIFF_CHARS,
+    max_untracked_chars: int = MAX_GEMINI_REVIEW_UNTRACKED_CHARS,
 ) -> dict:
     """Collect bounded git status and diff context for post-Codex review.
 
@@ -405,16 +554,7 @@ def collect_project_git_review_context(
     """
     raw_path = project_path.strip()
     if not raw_path:
-        return {
-            "project_path": "",
-            "is_git_project": False,
-            "error": "No project path was provided.",
-            "git_status_short": "",
-            "git_diff_stat": "",
-            "git_diff": "",
-            "diff_truncated": False,
-            "original_diff_chars": 0,
-        }
+        return _empty_git_review_context("", "No project path was provided.")
 
     path = Path(raw_path).expanduser()
     if not path.is_absolute():
@@ -429,22 +569,26 @@ def collect_project_git_review_context(
         "git_diff": "",
         "diff_truncated": False,
         "original_diff_chars": 0,
+        "untracked_file_contents": "## Untracked/New File Contents\n\n(none)",
+        "untracked_content_truncated": False,
+        "original_untracked_content_chars": 0,
     }
 
     if not path.is_dir():
-        context["error"] = f"Project path does not exist or is not a directory: {path}"
-        return context
+        return _empty_git_review_context(
+            str(path), f"Project path does not exist or is not a directory: {path}"
+        )
 
     ok, inside_work_tree = _run_project_git_command(
         path, ["git", "rev-parse", "--is-inside-work-tree"]
     )
     if not ok or inside_work_tree.strip().lower() != "true":
-        context["error"] = (
+        error = (
             inside_work_tree
             if not ok
             else f"Not a git work tree: {path}"
         )
-        return context
+        return _empty_git_review_context(str(path), error)
 
     context["is_git_project"] = True
 
@@ -452,6 +596,10 @@ def collect_project_git_review_context(
         path, ["git", "status", "--short", "--", "."]
     )
     context["git_status_short"] = status_output if status_ok else f"ERROR: {status_output}"
+    if status_ok:
+        context.update(
+            _load_untracked_file_contents(path, status_output, max_untracked_chars)
+        )
 
     stat_ok, stat_output = _run_project_git_command(
         path, ["git", "diff", "--stat", "--", "."]

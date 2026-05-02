@@ -9,8 +9,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from core import model_registry
 
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = model_registry.DEFAULT_MODELS["gemini"]
 API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
 
 

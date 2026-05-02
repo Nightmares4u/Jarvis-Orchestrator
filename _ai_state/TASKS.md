@@ -174,3 +174,18 @@ Objective: add a tiny line under the counter section saying this is a sandbox-on
 Timestamp: 2026-05-03T01:33:43+05:00
 Project: sandbox-web
 Objective: add a tiny line under the counter section saying this is a Jarvis v0.7 live review test
+
+## jarvis-20260503013938
+Timestamp: 2026-05-03T01:39:38+05:00
+Project: jarvis
+Objective: Implement Jarvis v0.8: model registry and tiered routing. Add memory/MODEL_ROUTING.md with model-tier rules for GPT-5.5 Medium/High, Gemini Flash/3.1 Pro, Codex, Claude Sonnet/Opus, Qwen, and future Hermes Agent. Update Qwen routing schema to include agent, model, fallback_agent, fallback_model, reason, risk_level, and task_packet. Preserve backward compatibility. Add --model flag for Gemini model override. Print chosen model/fallback in route output and log model choices. Do not implement GPT execution, Claude automatic execution, or install packages. Use standard library only. Test with py_compile, cli.py memory, and sandbox-web routes. Do not commit or push.
+
+## sandbox-web-20260503014322
+Timestamp: 2026-05-03T01:43:22+05:00
+Project: sandbox-web
+Objective: audit the sandbox page copy
+
+## sandbox-web-20260503014411
+Timestamp: 2026-05-03T01:44:11+05:00
+Project: sandbox-web
+Objective: add a small footer note to the sandbox page

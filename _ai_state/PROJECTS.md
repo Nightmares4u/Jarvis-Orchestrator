@@ -24,3 +24,8 @@ Purpose: separate project profile to be staged after Jarvis baseline.
 Path: /Users/syedraza/AI/jarvis/projects/sandbox-web
 Status: test project
 Purpose: disposable static-web project for testing Jarvis routing, edits, reviews, and recovery. Safe for agents to modify or rewrite.
+
+## jarvis
+Path: /Users/syedraza/AI/jarvis
+Status: active core project
+Purpose: local-first multi-agent orchestration system that routes tasks between Qwen, Gemini, Codex, Claude, GPT, and future Hermes/LangGraph layers.
