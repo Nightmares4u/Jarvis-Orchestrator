@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from datetime import datetime
 
@@ -124,6 +125,61 @@ def _print_agent_dry_run(agent_prompt: str, route: dict) -> None:
     print("## End Final Agent Prompt")
 
 
+def _apply_explicit_agent_override(objective: str, route: dict) -> dict:
+    """Respect explicit user requests to use a supported agent."""
+    for agent in sorted(qwen.VALID_AGENTS):
+        if re.search(rf"\buse\s+{re.escape(agent)}\b", objective, re.IGNORECASE):
+            if route["agent"] == agent:
+                return route
+            overridden = dict(route)
+            overridden["agent"] = agent
+            overridden["reason"] = (
+                f"User explicitly requested {agent}; overriding Qwen route "
+                f"from {route['agent']}. Original reason: {route['reason']}"
+            )
+            return overridden
+    return route
+
+
+def _launch_codex_after_gemini(
+    task_id: str,
+    project_name: str,
+    objective: str,
+    gemini_output: str,
+) -> int:
+    """Ask for explicit approval, then hand Gemini output to Codex."""
+    approval = input("\nPass Gemini output to Codex? y/N ").strip().lower()
+    if approval != "y":
+        print("Codex handoff skipped.")
+        state.append_agent_log(
+            f"Route {task_id}: Gemini-to-Codex handoff skipped by user."
+        )
+        return 0
+
+    project = state.get_project(project_name)
+    project_path = project.get("path", "").strip()
+    codex_prompt = codex.build_gemini_handoff_prompt(
+        project_name=project.get("name", project_name),
+        project_path=project_path,
+        objective=objective,
+        gemini_output=gemini_output,
+    )
+
+    try:
+        returncode = codex.launch(codex_prompt, cwd=project_path or None)
+    except RuntimeError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        state.append_agent_log(
+            f"Route {task_id}: Gemini-to-Codex handoff failed: {exc}"
+        )
+        return 1
+
+    state.append_agent_log(
+        f"Route {task_id}: Gemini output handed to Codex; exited with code {returncode}."
+    )
+    return returncode
+
+
 def _route_task(
     project_name: str,
     objective: str,
@@ -155,6 +211,7 @@ def _route_task(
         )
         return 1
 
+    route = _apply_explicit_agent_override(objective, route)
     task_id = state.create_task(project_name, objective)
     state.append_agent_log(
         "Route "
@@ -210,7 +267,7 @@ def _route_task(
 
         print("\nGemini output:")
         print(output)
-        return 0
+        return _launch_codex_after_gemini(task_id, project_name, objective, output)
 
     approval = input("\nLaunch chosen agent? y/N ").strip().lower()
     if approval != "y":
@@ -228,14 +285,17 @@ def _route_task(
         )
         return 0
 
+    project = state.get_project(project_name)
+    project_path = project.get("path", "").strip()
+
     try:
-        returncode = codex.launch(route["task_packet"])
+        returncode = codex.launch(route["task_packet"], cwd=project_path or None)
     except RuntimeError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         state.append_agent_log(f"Route {task_id}: Codex launch failed: {exc}")
         return 1
 
-    state.append_agent_log(f"Route {task_id}: Codex exited with code {returncode}.")
+    state.append_agent_log(f"Route {task_id}: Codex prompt prepared for launch.")
     return returncode
 
 
