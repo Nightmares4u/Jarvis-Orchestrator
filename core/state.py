@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 import re
+import subprocess
 
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
@@ -21,6 +22,7 @@ MEMORY_FILES = [
 ]
 USER_NOTES_PATH = MEMORY_DIR / "USER_NOTES.md"
 MAX_MEMORY_CONTEXT_CHARS = 20000
+MAX_GEMINI_REVIEW_DIFF_CHARS = 60000
 
 CONSTITUTION_PATH = STATE_DIR / "CONSTITUTION.md"
 CURRENT_STATE_PATH = STATE_DIR / "CURRENT_STATE.md"
@@ -365,6 +367,114 @@ def append_agent_log(entry: str) -> None:
     if not AGENT_LOG_PATH.exists():
         append_text(str(AGENT_LOG_PATH), "# Jarvis Agent Log\n")
     append_text(str(AGENT_LOG_PATH), f"\n- {_timestamp()} - {entry.strip()}\n")
+
+
+def _run_project_git_command(project_path: Path, command: list[str]) -> tuple[bool, str]:
+    """Run a bounded git command in a target project and return text output."""
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=str(project_path),
+            text=True,
+            check=False,
+            capture_output=True,
+            timeout=20,
+        )
+    except FileNotFoundError:
+        return False, "git command not found"
+    except subprocess.TimeoutExpired:
+        return False, f"{' '.join(command)} timed out"
+    except OSError as exc:
+        return False, str(exc)
+
+    output = completed.stdout.strip()
+    if completed.returncode != 0:
+        detail = completed.stderr.strip() or output or "git command failed"
+        return False, detail
+    return True, output
+
+
+def collect_project_git_review_context(
+    project_path: str,
+    max_diff_chars: int = MAX_GEMINI_REVIEW_DIFF_CHARS,
+) -> dict:
+    """Collect bounded git status and diff context for post-Codex review.
+
+    Non-git and missing project paths are returned as structured errors so the
+    route flow can print a useful status without crashing.
+    """
+    raw_path = project_path.strip()
+    if not raw_path:
+        return {
+            "project_path": "",
+            "is_git_project": False,
+            "error": "No project path was provided.",
+            "git_status_short": "",
+            "git_diff_stat": "",
+            "git_diff": "",
+            "diff_truncated": False,
+            "original_diff_chars": 0,
+        }
+
+    path = Path(raw_path).expanduser()
+    if not path.is_absolute():
+        path = ROOT_DIR / path
+
+    context = {
+        "project_path": str(path),
+        "is_git_project": False,
+        "error": "",
+        "git_status_short": "",
+        "git_diff_stat": "",
+        "git_diff": "",
+        "diff_truncated": False,
+        "original_diff_chars": 0,
+    }
+
+    if not path.is_dir():
+        context["error"] = f"Project path does not exist or is not a directory: {path}"
+        return context
+
+    ok, inside_work_tree = _run_project_git_command(
+        path, ["git", "rev-parse", "--is-inside-work-tree"]
+    )
+    if not ok or inside_work_tree.strip().lower() != "true":
+        context["error"] = (
+            inside_work_tree
+            if not ok
+            else f"Not a git work tree: {path}"
+        )
+        return context
+
+    context["is_git_project"] = True
+
+    status_ok, status_output = _run_project_git_command(
+        path, ["git", "status", "--short", "--", "."]
+    )
+    context["git_status_short"] = status_output if status_ok else f"ERROR: {status_output}"
+
+    stat_ok, stat_output = _run_project_git_command(
+        path, ["git", "diff", "--stat", "--", "."]
+    )
+    context["git_diff_stat"] = stat_output if stat_ok else f"ERROR: {stat_output}"
+
+    diff_ok, diff_output = _run_project_git_command(path, ["git", "diff", "--", "."])
+    if not diff_ok:
+        context["git_diff"] = f"ERROR: {diff_output}"
+        return context
+
+    context["original_diff_chars"] = len(diff_output)
+    if len(diff_output) > max_diff_chars:
+        context["git_diff"] = (
+            diff_output[:max_diff_chars].rstrip()
+            + "\n\n[TRUNCATED: git diff exceeded "
+            f"{max_diff_chars} characters; original length was {len(diff_output)}.]"
+        )
+        context["diff_truncated"] = True
+    else:
+        context["git_diff"] = diff_output
+
+    return context
 
 
 def format_project(project: dict) -> str:

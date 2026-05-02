@@ -15,6 +15,7 @@ DEFAULT_CODEX_COMMAND = "codex"
 DEFAULT_CODEX_TIMEOUT_SECONDS = 900
 ROOT_DIR = Path(__file__).resolve().parents[2]
 RUNS_DIR = ROOT_DIR / "_ai_state" / "runs"
+LAST_RUN: dict[str, str] = {}
 
 
 CODEX_HANDOFF_SAFETY_RULES = [
@@ -98,6 +99,18 @@ def _command_string(command: list[str]) -> str:
     return " ".join(shlex.quote(part) for part in command)
 
 
+def get_last_output() -> str:
+    """Return the final response text from the most recent Codex run."""
+    output_path = LAST_RUN.get("output_path")
+    if not output_path:
+        return ""
+
+    try:
+        return Path(output_path).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
 def _codex_exec_unavailable(completed: subprocess.CompletedProcess[str]) -> bool:
     output = f"{completed.stdout}\n{completed.stderr}".lower()
     unavailable_markers = (
@@ -151,6 +164,14 @@ def launch(
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
     prompt_path = RUNS_DIR / f"{run_id}-codex-prompt.md"
     output_path = RUNS_DIR / f"{run_id}-codex-output.md"
+    LAST_RUN.clear()
+    LAST_RUN.update(
+        {
+            "run_id": run_id,
+            "prompt_path": str(prompt_path),
+            "output_path": str(output_path),
+        }
+    )
     try:
         prompt_path.write_text(task_packet.rstrip() + "\n", encoding="utf-8")
     except OSError as exc:
