@@ -83,6 +83,10 @@ EXCLUDED_REVIEW_UNTRACKED_PARTS = {
     "build",
     "out",
 }
+EXCLUDED_REVIEW_UNTRACKED_NAMES = {
+    "id_ed25519",
+    "id_rsa",
+}
 MAX_PROJECT_CONTEXT_FILE_BYTES = 250 * 1024
 PROJECT_CONTEXT_PREFERRED_PREFIXES = (
     "evernest/src/app",
@@ -441,7 +445,17 @@ def _empty_git_review_context(project_path: str, error: str) -> dict:
 
 
 def _is_allowed_review_untracked_file(path: Path) -> bool:
-    if path.name == ".env" or path.name.startswith(".env."):
+    lowered_name = path.name.lower()
+    lowered_parts = [part.lower() for part in path.parts]
+    if lowered_name == ".env" or lowered_name.startswith(".env."):
+        return False
+    if lowered_name in EXCLUDED_REVIEW_UNTRACKED_NAMES:
+        return False
+    if lowered_name.startswith("secrets."):
+        return False
+    if lowered_name.endswith((".pem", ".key")):
+        return False
+    if any("secret" in part or "credentials" in part for part in lowered_parts):
         return False
     if path.suffix.lower() not in ALLOWED_REVIEW_UNTRACKED_EXTENSIONS:
         return False

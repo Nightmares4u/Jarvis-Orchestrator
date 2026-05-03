@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+import shlex
 
 from core import state
 
@@ -103,7 +104,7 @@ def manual_launch_command(project_path: str) -> str:
     project_path = (project_path or "").strip()
     if not project_path:
         return "claude"
-    return f"cd {project_path} && claude"
+    return f"cd {shlex.quote(project_path)} && claude"
 
 
 def prepare_escalation(

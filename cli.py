@@ -316,8 +316,17 @@ def _print_agent_dry_run(agent_prompt: str, route: dict) -> None:
 
 def _apply_explicit_agent_override(objective: str, route: dict) -> dict:
     """Respect explicit user requests to use a supported agent."""
+    objective_without_quotes = re.sub(
+        r"(['\"`])(?:\\.|(?!\1).)*\1",
+        " ",
+        objective,
+    )
     for agent in sorted(qwen.VALID_AGENTS):
-        if re.search(rf"\buse\s+{re.escape(agent)}\b", objective, re.IGNORECASE):
+        if re.search(
+            rf"\buse\s+{re.escape(agent)}\b",
+            objective_without_quotes,
+            re.IGNORECASE,
+        ):
             if route["agent"] == agent:
                 return route
             overridden = dict(route)

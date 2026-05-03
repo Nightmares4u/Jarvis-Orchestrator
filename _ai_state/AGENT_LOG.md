@@ -197,3 +197,23 @@
 - 2026-05-03T02:14:05+05:00 - Route jarvis-20260503020903: post-Codex Gemini review saved to _ai_state/runs/20260503-021405-gemini-review.md.
 
 - 2026-05-03T02:14:05+05:00 - Route jarvis-20260503020903: Gemini review decision=accept risk=low.
+
+- 2026-05-03T02:30:22+05:00 - Route jarvis-20260503023022 for jarvis: chose gemini with model gemini-2.5-flash (fallback codex / gpt-5.3-codex; low risk). Reason: User explicitly requested gemini; overriding Qwen route from codex. Original reason: This task involves modifying existing code to fix known audit follow-ups without introducing new architecture or external dependencies.
+
+- 2026-05-03T02:31:14+05:00 - Route jarvis-20260503023022: Gemini output saved to _ai_state/runs/20260503-023114-gemini.md.
+
+- 2026-05-03T02:32:03+05:00 - Route jarvis-20260503023022: Gemini output handed to Codex; exited with code 0.
+
+- 2026-05-03T02:32:15+05:00 - Route jarvis-20260503023022: post-Codex Gemini review saved to _ai_state/runs/20260503-023215-gemini-review.md.
+
+- 2026-05-03T02:32:15+05:00 - Route jarvis-20260503023022: Gemini review decision=accept risk=low.
+
+- 2026-05-03T13:55:10+05:00 - Route jarvis-20260503135510 for jarvis: chose codex with model gpt-5.3-codex (fallback gemini / gemini-2.5-flash; low risk). Reason: This task involves modifying existing code and adding tests, which requires controlled coding execution.
+
+- 2026-05-03T13:57:10+05:00 - Jarvis v0.9.1 hygiene patch: strengthened untracked review secret exclusions, quoted Claude manual launch paths, refined explicit agent overrides, documented placeholder modules, and added focused tests.
+
+- 2026-05-03T13:57:41+05:00 - Route jarvis-20260503135510: Codex prompt prepared for launch.
+
+- 2026-05-03T13:57:54+05:00 - Route jarvis-20260503135510: post-Codex Gemini review saved to _ai_state/runs/20260503-135754-gemini-review.md.
+
+- 2026-05-03T13:57:54+05:00 - Route jarvis-20260503135510: Gemini review decision=accept risk=low.

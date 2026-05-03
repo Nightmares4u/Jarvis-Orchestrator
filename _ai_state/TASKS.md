@@ -194,3 +194,53 @@ Objective: add a small footer note to the sandbox page
 Timestamp: 2026-05-03T02:09:03+05:00
 Project: jarvis
 Objective: Implement v0.9: refactor Gemini review logic out of cli.py into core/review.py and add standard-library parser tests for structured review decisions. Keep CLI behavior unchanged. Do not call external APIs. Do not install packages. Do not commit or push.
+
+## jarvis-20260503023022
+Timestamp: 2026-05-03T02:30:22+05:00
+Project: jarvis
+Objective: Implement v0.9.1: apply a small hygiene/stability patch after the v0.9.0 tag.
+
+Fix only the known audit follow-ups:
+1. Strengthen untracked-file review safety exclusions so review context never includes obvious secrets such as .env, .env.*, *.pem, *.key, secrets.*, *secret*, *credentials*, id_rsa, or id_ed25519.
+2. Fix Claude manual launch command shell quoting for project paths.
+3. Fix explicit agent override behavior so phrases like 'use gemini' select Gemini instead of resetting to the default model.
+4. Handle empty stub modules core/arbitration.py and core/graph.py with the smallest safe change: either document them clearly as future placeholders or remove them only if unused.
+5. Do not split core/state.py in this patch.
+
+Constraints:
+- Keep CLI behavior unchanged except for the explicit agent override bug fix.
+- Do not implement LangGraph.
+- Do not implement Hermes.
+- Do not add new architecture.
+- Do not call external APIs.
+- Do not install packages.
+- Do not commit or push.
+- Add or update standard-library tests where practical.
+- Run relevant tests.
+
+Return files changed, tests run, risks, and whether this is safe for v0.9.1.
+
+## jarvis-20260503135510
+Timestamp: 2026-05-03T13:55:10+05:00
+Project: jarvis
+Objective: Continue v0.9.1 from the previous Codex pause. Approve the Full patch option.
+
+Implement the complete v0.9.1 hygiene patch across up to 6 files:
+1. Strengthen untracked-file review safety exclusions so review context excludes obvious secrets.
+2. Fix Claude manual launch command shell quoting for project paths.
+3. Improve explicit agent override behavior so quoted/example agent phrases inside an objective do not trigger routing overrides.
+4. Document empty placeholder modules core/arbitration.py and core/graph.py as future placeholders if they are unused.
+5. Add or update standard-library tests for routing override behavior and safety exclusions where practical.
+
+Use Codex as executor. Gemini should only review after Codex.
+
+Constraints:
+- Keep existing CLI behavior unchanged except the override bug fix.
+- Do not implement LangGraph.
+- Do not implement Hermes.
+- Do not install packages.
+- Do not commit or push.
+- Leave unrelated modified _ai_state/AGENT_LOG.md and _ai_state/TASKS.md untouched unless Jarvis itself updates logs.
+- Run relevant tests.
+
+Return files changed, tests run, risks, and whether this is safe for v0.9.1.
