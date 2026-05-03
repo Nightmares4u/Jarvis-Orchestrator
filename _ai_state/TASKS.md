@@ -244,3 +244,79 @@ Constraints:
 - Run relevant tests.
 
 Return files changed, tests run, risks, and whether this is safe for v0.9.1.
+
+## jarvis-20260503141020
+Timestamp: 2026-05-03T14:10:20+05:00
+Project: jarvis
+Objective: Implement v1.0-alpha.1: expand Jarvis model registry to support agent sub-models and reasoning-effort tiers.
+
+Goal:
+Jarvis currently routes mostly by agent name: qwen, gemini, codex, claude. Upgrade the model registry so Jarvis can represent and reason about specific model variants and reasoning effort levels, without changing existing CLI behavior.
+
+Context:
+Project Jarvis is a local-first multi-agent orchestration system.
+Qwen routes locally.
+Codex is the default executor.
+Gemini is the default planner/reviewer/auditor.
+Claude is escalation.
+GPT/user arbitrate strategy.
+
+Required model-registry structure:
+1. Support agent families:
+   - qwen
+   - codex
+   - gemini
+   - claude
+
+2. For Codex/OpenAI-compatible execution, add configurable model variants and effort tiers:
+   - gpt-5.5 with medium, high, xhigh
+   - gpt-5.4 with medium, high
+   - gpt-5.3 with medium, high
+   Also include two lower-tier fallback model slots below the frontier models as configurable placeholders, not hardcoded assumptions.
+
+3. For Claude, add configurable model variants and effort tiers:
+   - opus-4.7 with medium, high, xhigh, max
+   - sonnet with medium, high, xhigh
+   Do not add haiku for now.
+
+4. For Gemini, add configurable model variants and effort tiers:
+   - gemini-3.1-pro with medium, high, xhigh
+   - gemini-2.5-pro with medium, high
+   - gemini-2.5-flash with low, medium
+   Keep names configurable and avoid assuming exact provider API flags unless already supported.
+
+5. Preserve current behavior:
+   - Existing routes like codex, gemini, claude, qwen must still work.
+   - Existing tests must pass.
+   - Do not require users to specify a submodel yet.
+   - If no submodel/effort is specified, use current defaults.
+
+6. Add or update standard-library tests for:
+   - registry contains expected agent families
+   - each family supports model variants
+   - each variant supports effort tiers
+   - existing default routing remains unchanged
+   - invalid model/effort combinations are rejected or handled safely
+
+7. Add documentation:
+   - Explain agent family vs model variant vs reasoning effort.
+   - Explain that some variants are registry targets and may depend on local CLI/provider support.
+   - Explain that this is foundation work for v1.0 routing intelligence.
+
+Constraints:
+- Do not implement LangGraph.
+- Do not implement Hermes.
+- Do not add GUI.
+- Do not call external APIs.
+- Do not install packages.
+- Do not commit or push.
+- Keep CLI behavior backward compatible.
+- Prefer small, clean changes.
+- Run python3 -m unittest discover.
+
+Return:
+- files changed
+- tests added/updated
+- tests run
+- risks
+- whether this is safe as v1.0-alpha.1.

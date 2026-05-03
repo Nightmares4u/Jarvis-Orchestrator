@@ -1,7 +1,22 @@
 # Model Routing
 
-Jarvis v0.8 routes by agent first, then model tier. Qwen is the local dispatcher
-and must return both the selected model and the fallback model in every route.
+Jarvis routes by agent family first, then model variant, then reasoning effort.
+Qwen is the local dispatcher and must return both the selected model and the
+fallback model in every route.
+
+## Registry Terms
+
+- Agent family: the execution surface Jarvis is choosing, such as `qwen`,
+  `codex`, `gemini`, or `claude`.
+- Model variant: the concrete target inside a family, such as
+  `gemini-2.5-flash`, `gpt-5.3-codex`, or `claude-sonnet`.
+- Reasoning effort: the allowed depth tier for that variant, such as `low`,
+  `medium`, `high`, `xhigh`, or `max`.
+
+Some variants are registry targets only. They describe where v1.0 routing can
+point later, but the local CLI or provider may not support every label yet. The
+registry is foundation work for v1.0 routing intelligence, not permission to
+call new external APIs.
 
 ## Default Tiers
 
@@ -14,6 +29,21 @@ and must return both the selected model and the fallback model in every route.
 - Claude Sonnet: manual escalation tier for complex multi-file refactors, difficult debugging, and second-opinion architecture review.
 - Claude Opus: manual escalation tier for the hardest debugging, broad refactors, or decisions with large blast radius.
 - Hermes Agent: future orchestrator tier only. Do not route execution to Hermes until the runtime exists.
+
+## Registered Variants
+
+- Qwen: `qwen2.5-coder:7b` with `medium`.
+- Codex/OpenAI-compatible: `gpt-5.5` with `medium`, `high`, `xhigh`;
+  `gpt-5.4` with `medium`, `high`; `gpt-5.3` with `medium`, `high`;
+  `gpt-5.3-codex` with `medium`, `high`; and two lower-tier placeholders,
+  `codex-lower-tier-1` and `codex-lower-tier-2`, with `low`, `medium`.
+- Gemini: `gemini-3.1-pro` with `medium`, `high`, `xhigh`;
+  `gemini-3.1-pro-preview` with `medium`, `high`, `xhigh`;
+  `gemini-2.5-pro` with `medium`, `high`; `gemini-2.5-flash` with `low`,
+  `medium`.
+- Claude: `claude-opus-4.7` with `medium`, `high`, `xhigh`, `max`;
+  `claude-sonnet` with `medium`, `high`, `xhigh`; `claude-opus` with
+  `medium`, `high`, `xhigh`, `max`.
 
 ## Routing Rules
 
@@ -34,4 +64,3 @@ and must return both the selected model and the fallback model in every route.
 - Claude Opus -> Claude Sonnet for a cheaper second pass, or Codex for execution after a clear packet.
 - Qwen -> Codex when the state/routing request becomes an execution task.
 - Hermes Agent -> Codex until Hermes execution exists.
-

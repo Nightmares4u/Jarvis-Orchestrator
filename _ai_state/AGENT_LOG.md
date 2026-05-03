@@ -217,3 +217,13 @@
 - 2026-05-03T13:57:54+05:00 - Route jarvis-20260503135510: post-Codex Gemini review saved to _ai_state/runs/20260503-135754-gemini-review.md.
 
 - 2026-05-03T13:57:54+05:00 - Route jarvis-20260503135510: Gemini review decision=accept risk=low.
+
+- 2026-05-03T14:10:20+05:00 - Route jarvis-20260503141020 for jarvis: chose codex with model gpt-5.3-codex (fallback gemini / gemini-2.5-flash; low risk). Reason: The task requires expanding the Jarvis model registry to support agent sub-models and reasoning-effort tiers. Codex is the default executor, so it will handle this scoped implementation task.
+
+- 2026-05-03T14:13:24+05:00 - Jarvis model registry expansion: added agent-family model variants, reasoning-effort tiers, Codex lower-tier placeholders, registry tests, and MODEL_ROUTING documentation.
+
+- 2026-05-03T14:14:15+05:00 - Route jarvis-20260503141020: Codex prompt prepared for launch.
+
+- 2026-05-03T14:14:35+05:00 - Route jarvis-20260503141020: post-Codex Gemini review saved to _ai_state/runs/20260503-141435-gemini-review.md.
+
+- 2026-05-03T14:14:35+05:00 - Route jarvis-20260503141020: Gemini review decision=accept risk=low.

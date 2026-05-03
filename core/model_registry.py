@@ -1,14 +1,126 @@
-"""Model defaults and routing tiers for Jarvis agents."""
+"""Model defaults, variants, and reasoning tiers for Jarvis agents."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ModelVariant:
+    """A concrete registry target and its supported reasoning efforts."""
+
+    name: str
+    efforts: tuple[str, ...]
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class AgentFamily:
+    """A Jarvis agent family with its default model and variants."""
+
+    name: str
+    default_model: str
+    default_effort: str
+    variants: dict[str, ModelVariant]
+
+
+CODEX_LOWER_TIER_PLACEHOLDERS = (
+    "codex-lower-tier-1",
+    "codex-lower-tier-2",
+)
+
+MODEL_REGISTRY = {
+    "qwen": AgentFamily(
+        name="qwen",
+        default_model="qwen2.5-coder:7b",
+        default_effort="medium",
+        variants={
+            "qwen2.5-coder:7b": ModelVariant(
+                name="qwen2.5-coder:7b",
+                efforts=("medium",),
+                note="Local Ollama router and state writer.",
+            ),
+        },
+    ),
+    "codex": AgentFamily(
+        name="codex",
+        default_model="gpt-5.3-codex",
+        default_effort="medium",
+        variants={
+            "gpt-5.5": ModelVariant("gpt-5.5", ("medium", "high", "xhigh")),
+            "gpt-5.4": ModelVariant("gpt-5.4", ("medium", "high")),
+            "gpt-5.3": ModelVariant("gpt-5.3", ("medium", "high")),
+            "gpt-5.3-codex": ModelVariant(
+                "gpt-5.3-codex",
+                ("medium", "high"),
+                note="Current Codex CLI default label.",
+            ),
+            CODEX_LOWER_TIER_PLACEHOLDERS[0]: ModelVariant(
+                CODEX_LOWER_TIER_PLACEHOLDERS[0],
+                ("low", "medium"),
+                note="Configurable placeholder for a future lower-cost Codex target.",
+            ),
+            CODEX_LOWER_TIER_PLACEHOLDERS[1]: ModelVariant(
+                CODEX_LOWER_TIER_PLACEHOLDERS[1],
+                ("low", "medium"),
+                note="Configurable placeholder for a second future lower-cost Codex target.",
+            ),
+        },
+    ),
+    "gemini": AgentFamily(
+        name="gemini",
+        default_model="gemini-2.5-flash",
+        default_effort="medium",
+        variants={
+            "gemini-3.1-pro": ModelVariant(
+                "gemini-3.1-pro", ("medium", "high", "xhigh")
+            ),
+            "gemini-3.1-pro-preview": ModelVariant(
+                "gemini-3.1-pro-preview",
+                ("medium", "high", "xhigh"),
+                note="Backward-compatible preview label used by existing routes.",
+            ),
+            "gemini-2.5-pro": ModelVariant("gemini-2.5-pro", ("medium", "high")),
+            "gemini-2.5-flash": ModelVariant(
+                "gemini-2.5-flash", ("low", "medium")
+            ),
+        },
+    ),
+    "claude": AgentFamily(
+        name="claude",
+        default_model="claude-sonnet",
+        default_effort="medium",
+        variants={
+            "claude-opus-4.7": ModelVariant(
+                "claude-opus-4.7", ("medium", "high", "xhigh", "max")
+            ),
+            "claude-sonnet": ModelVariant(
+                "claude-sonnet", ("medium", "high", "xhigh")
+            ),
+            "claude-opus": ModelVariant(
+                "claude-opus",
+                ("medium", "high", "xhigh", "max"),
+                note="Backward-compatible Opus escalation label.",
+            ),
+        },
+    ),
+    "hermes": AgentFamily(
+        name="hermes",
+        default_model="hermes-agent",
+        default_effort="medium",
+        variants={
+            "hermes-agent": ModelVariant(
+                "hermes-agent",
+                ("medium",),
+                note="Future orchestrator placeholder.",
+            ),
+        },
+    ),
+}
+
 
 DEFAULT_MODELS = {
-    "gemini": "gemini-2.5-flash",
-    "codex": "gpt-5.3-codex",
-    "claude": "claude-sonnet",
-    "qwen": "qwen2.5-coder:7b",
-    "hermes": "hermes-agent",
+    agent: family.default_model for agent, family in MODEL_REGISTRY.items()
 }
 
 DEFAULT_FALLBACKS = {
@@ -20,22 +132,25 @@ DEFAULT_FALLBACKS = {
 }
 
 SUPPORTED_GEMINI_MODELS = {
-    "gemini-2.5-flash",
-    "gemini-3.1-pro-preview",
+    model for model in MODEL_REGISTRY["gemini"].variants
 }
 
 SUPPORTED_MODELS_BY_AGENT = {
-    "gemini": SUPPORTED_GEMINI_MODELS,
-    "codex": {"gpt-5.3-codex"},
-    "claude": {"claude-sonnet", "claude-opus"},
-    "qwen": {"qwen2.5-coder:7b"},
-    "hermes": {"hermes-agent"},
+    agent: set(family.variants) for agent, family in MODEL_REGISTRY.items()
 }
 
 
 def default_model_for_agent(agent: str) -> str:
     """Return the default model label for a supported agent."""
     return DEFAULT_MODELS.get(agent.strip().lower(), "unspecified")
+
+
+def default_effort_for_agent(agent: str) -> str:
+    """Return the default reasoning effort for a supported agent."""
+    family = MODEL_REGISTRY.get(agent.strip().lower())
+    if not family:
+        return "unspecified"
+    return family.default_effort
 
 
 def default_fallback_for_agent(agent: str) -> tuple[str, str]:
@@ -49,3 +164,19 @@ def is_supported_model_for_agent(agent: str, model: str) -> bool:
     if not supported_models:
         return False
     return model.strip() in supported_models
+
+
+def supported_efforts_for_model(agent: str, model: str) -> tuple[str, ...]:
+    """Return supported reasoning efforts for an agent/model pair."""
+    family = MODEL_REGISTRY.get(agent.strip().lower())
+    if not family:
+        return ()
+    variant = family.variants.get(model.strip())
+    if not variant:
+        return ()
+    return variant.efforts
+
+
+def is_supported_effort_for_model(agent: str, model: str, effort: str) -> bool:
+    """Return whether an effort is valid for an agent/model pair."""
+    return effort.strip().lower() in supported_efforts_for_model(agent, model)
