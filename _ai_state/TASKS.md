@@ -381,3 +381,84 @@ Return:
 - tests run
 - risks
 - whether this is safe as v1.0-alpha.2.
+
+## jarvis-20260504184924
+Timestamp: 2026-05-04T18:49:24+05:00
+Project: jarvis
+Objective: Implement v1.0-alpha.3: automatic escalation policy after Gemini review.
+
+Context:
+Project Jarvis is a local-first multi-agent orchestration system.
+Current flow is usually:
+Qwen routes → Codex executes → Gemini reviews → user manually decides whether to bring in Claude/Opus.
+This manual Opus decision should now become policy-driven.
+
+Goal:
+Make Jarvis smarter and more autonomous by adding an automatic escalation policy that decides when Gemini review is enough and when Claude/Opus audit should be requested or prepared.
+
+Required behavior:
+1. After Gemini reviews Codex changes, Jarvis should evaluate whether an Opus/Claude audit is required.
+2. Escalation should be triggered when:
+   - Gemini decision is escalate
+   - Gemini risk_level is medium or high
+   - Gemini required_changes are non-empty and touch core architecture
+   - diff touches high-risk files such as:
+     cli.py
+     core/agents/qwen.py
+     core/agents/codex.py
+     core/agents/claude.py
+     core/agents/gemini.py
+     core/model_registry.py
+     core/review.py
+     core/state.py
+     core/graph.py
+     core/arbitration.py
+   - diff changes shell execution, provider/API invocation, routing, review parsing, model registry, memory/state, git behavior, or secret/safety handling
+   - changed file count exceeds a small threshold, for example more than 5 files
+   - tests fail, are missing, or cannot be verified
+3. If escalation is required, Jarvis should create a Claude/Opus audit packet automatically in _ai_state/runs/.
+4. The audit packet should include:
+   - objective
+   - changed files
+   - git diff or review diff summary
+   - Gemini review decision
+   - reason escalation was triggered
+   - exact Claude/Opus audit prompt
+5. For now, do not automatically launch Claude unless an explicit flag is set.
+6. Add a future-safe CLI flag such as --auto-escalate-opus or --auto-launch-claude if this fits the existing CLI structure cleanly.
+   - Default must remain safe: prepare audit packet, do not spend Claude usage automatically.
+7. Update final Jarvis output so the user clearly sees:
+   - Gemini decision
+   - escalation required: yes/no
+   - escalation reasons
+   - audit packet path
+   - next command to run Claude manually if auto-launch is not enabled
+
+Tests:
+Add or update standard-library tests for:
+1. Low-risk Gemini accept with small non-core diff does not escalate.
+2. Medium-risk Gemini review escalates.
+3. Gemini decision escalate escalates.
+4. High-risk core file diff escalates even if Gemini says accept.
+5. Large file-count diff escalates.
+6. Escalation packet generation includes the required fields.
+7. Default behavior does not auto-launch Claude.
+
+Constraints:
+- Do not implement LangGraph.
+- Do not implement Hermes.
+- Do not add GUI.
+- Do not silently call Claude/Opus by default.
+- Do not call external APIs while implementing.
+- Do not install packages.
+- Do not commit or push.
+- Keep existing CLI behavior backward compatible.
+- Prefer small, auditable changes.
+- Run python3 -m unittest discover.
+
+Return:
+- files changed
+- tests added/updated
+- tests run
+- risks
+- whether this is safe as v1.0-alpha.3.
