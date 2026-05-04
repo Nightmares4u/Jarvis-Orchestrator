@@ -320,3 +320,64 @@ Return:
 - tests run
 - risks
 - whether this is safe as v1.0-alpha.1.
+
+## jarvis-20260504184239
+Timestamp: 2026-05-04T18:42:39+05:00
+Project: jarvis
+Objective: Implement v1.0-alpha.2: tighten the model registry and routing boundary after v1.0.0-alpha.1.
+
+Context:
+Project Jarvis is a local-first multi-agent orchestration system.
+v1.0.0-alpha.1 expanded the model registry to include agent families, model variants, and reasoning-effort tiers.
+Gemini accepted the patch, and Claude/Opus audit accepted it as low risk.
+The audit recommended non-blocking follow-ups before deeper v1.0 routing intelligence.
+
+Goal:
+Make the registry safer and cleaner by distinguishing registry targets from executable provider labels, reducing hardcoded mirrors, and improving tests. Keep existing CLI behavior backward compatible.
+
+Tasks:
+1. Add a clear distinction between:
+   - registry/model-planning labels, which Jarvis can reason about
+   - executable provider labels, which can safely be sent to a real CLI/API today
+
+2. Prevent future leakage of non-executable registry labels to provider execution boundaries.
+   - If a selected model is registry-only and not executable for that agent, either:
+     a) safely coerce to the current executable default, or
+     b) fail fast with a clear local error before calling any external tool
+   - Prefer the smallest safe design.
+   - Do not call external APIs while implementing.
+
+3. Update Qwen agent code:
+   - Make Qwen DEFAULT_MODEL read from model_registry.DEFAULT_MODELS['qwen'] instead of hardcoding qwen2.5-coder:7b.
+   - Derive VALID_AGENTS from MODEL_REGISTRY keys instead of hand-maintaining a duplicate list.
+   - Preserve current routing behavior.
+
+4. Add or update standard-library tests for:
+   - unknown model fallback/coercion behavior
+   - backward-compatible labels such as claude-opus and gemini-3.1-pro-preview
+   - registry-only vs executable labels
+   - VALID_AGENTS deriving from the registry
+   - Qwen default model matching registry default
+
+5. Clean documentation/version wording:
+   - Update stale references such as v0.8 router wording where it now describes the current v1.0-alpha routing/model registry foundation.
+   - Do not over-document future architecture.
+
+Constraints:
+- Do not implement LangGraph.
+- Do not implement Hermes.
+- Do not add GUI or interactive shell yet.
+- Do not automate Claude execution.
+- Do not install packages.
+- Do not call external APIs.
+- Do not commit or push.
+- Keep CLI behavior backward compatible.
+- Prefer small, auditable changes.
+- Run python3 -m unittest discover.
+
+Return:
+- files changed
+- tests added/updated
+- tests run
+- risks
+- whether this is safe as v1.0-alpha.2.

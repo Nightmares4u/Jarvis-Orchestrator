@@ -86,6 +86,28 @@ class ModelRegistryTests(unittest.TestCase):
             (),
         )
 
+    def test_registry_only_codex_labels_are_not_executable(self) -> None:
+        registry_only_models = (
+            "gpt-5.5",
+            "gpt-5.4",
+            "gpt-5.3",
+            *model_registry.CODEX_LOWER_TIER_PLACEHOLDERS,
+        )
+
+        for model in registry_only_models:
+            with self.subTest(model=model):
+                self.assertTrue(
+                    model_registry.is_supported_model_for_agent("codex", model)
+                )
+                self.assertFalse(
+                    model_registry.is_executable_model_for_agent("codex", model)
+                )
+
+    def test_current_codex_default_is_executable(self) -> None:
+        self.assertTrue(
+            model_registry.is_executable_model_for_agent("codex", "gpt-5.3-codex")
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

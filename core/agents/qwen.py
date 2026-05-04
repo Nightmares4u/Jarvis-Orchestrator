@@ -12,8 +12,8 @@ from core import state
 
 
 OLLAMA_GENERATE_URL = "http://localhost:11434/api/generate"
-DEFAULT_MODEL = "qwen2.5-coder:7b"
-VALID_AGENTS = {"gemini", "codex", "claude", "qwen", "hermes"}
+DEFAULT_MODEL = model_registry.DEFAULT_MODELS["qwen"]
+VALID_AGENTS = set(model_registry.MODEL_REGISTRY)
 VALID_RISK_LEVELS = {"low", "medium", "high"}
 ROUTE_STRING_FIELDS = (
     "agent",
@@ -37,7 +37,7 @@ def _normalize_model_for_agent(agent: str, model: object) -> str:
         return default_model
 
     normalized_model = model.strip()
-    if model_registry.is_supported_model_for_agent(agent, normalized_model):
+    if model_registry.is_executable_model_for_agent(agent, normalized_model):
         return normalized_model
     return default_model
 
@@ -88,7 +88,7 @@ def build_routing_prompt(project_name: str, objective: str) -> str:
         "- qwen: local state or routing task that does not require external execution.\n"
         "- hermes: future orchestration design note only; no runtime is implemented here.\n\n"
         "## Model Tier Rules\n\n"
-        "- qwen uses qwen2.5-coder:7b for local routing and state writing.\n"
+        f"- qwen uses {DEFAULT_MODEL} for local routing and state writing.\n"
         "- codex uses gpt-5.3-codex for scoped code execution and verification. "
         "The registry also knows gpt-5.5, gpt-5.4, gpt-5.3, and lower-tier "
         "placeholder targets for future routing.\n"

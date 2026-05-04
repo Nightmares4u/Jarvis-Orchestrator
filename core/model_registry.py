@@ -12,6 +12,7 @@ class ModelVariant:
     name: str
     efforts: tuple[str, ...]
     note: str = ""
+    executable: bool = True
 
 
 @dataclass(frozen=True)
@@ -47,9 +48,24 @@ MODEL_REGISTRY = {
         default_model="gpt-5.3-codex",
         default_effort="medium",
         variants={
-            "gpt-5.5": ModelVariant("gpt-5.5", ("medium", "high", "xhigh")),
-            "gpt-5.4": ModelVariant("gpt-5.4", ("medium", "high")),
-            "gpt-5.3": ModelVariant("gpt-5.3", ("medium", "high")),
+            "gpt-5.5": ModelVariant(
+                "gpt-5.5",
+                ("medium", "high", "xhigh"),
+                note="Registry-only GPT target; Codex execution is not implemented.",
+                executable=False,
+            ),
+            "gpt-5.4": ModelVariant(
+                "gpt-5.4",
+                ("medium", "high"),
+                note="Registry-only GPT target; Codex execution is not implemented.",
+                executable=False,
+            ),
+            "gpt-5.3": ModelVariant(
+                "gpt-5.3",
+                ("medium", "high"),
+                note="Registry-only GPT target; Codex execution is not implemented.",
+                executable=False,
+            ),
             "gpt-5.3-codex": ModelVariant(
                 "gpt-5.3-codex",
                 ("medium", "high"),
@@ -59,11 +75,13 @@ MODEL_REGISTRY = {
                 CODEX_LOWER_TIER_PLACEHOLDERS[0],
                 ("low", "medium"),
                 note="Configurable placeholder for a future lower-cost Codex target.",
+                executable=False,
             ),
             CODEX_LOWER_TIER_PLACEHOLDERS[1]: ModelVariant(
                 CODEX_LOWER_TIER_PLACEHOLDERS[1],
                 ("low", "medium"),
                 note="Configurable placeholder for a second future lower-cost Codex target.",
+                executable=False,
             ),
         },
     ),
@@ -139,6 +157,13 @@ SUPPORTED_MODELS_BY_AGENT = {
     agent: set(family.variants) for agent, family in MODEL_REGISTRY.items()
 }
 
+EXECUTABLE_MODELS_BY_AGENT = {
+    agent: {
+        model for model, variant in family.variants.items() if variant.executable
+    }
+    for agent, family in MODEL_REGISTRY.items()
+}
+
 
 def default_model_for_agent(agent: str) -> str:
     """Return the default model label for a supported agent."""
@@ -164,6 +189,14 @@ def is_supported_model_for_agent(agent: str, model: str) -> bool:
     if not supported_models:
         return False
     return model.strip() in supported_models
+
+
+def is_executable_model_for_agent(agent: str, model: str) -> bool:
+    """Return whether the model label can be sent to today's execution surface."""
+    executable_models = EXECUTABLE_MODELS_BY_AGENT.get(agent.strip().lower())
+    if not executable_models:
+        return False
+    return model.strip() in executable_models
 
 
 def supported_efforts_for_model(agent: str, model: str) -> tuple[str, ...]:

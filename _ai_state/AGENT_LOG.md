@@ -227,3 +227,15 @@
 - 2026-05-03T14:14:35+05:00 - Route jarvis-20260503141020: post-Codex Gemini review saved to _ai_state/runs/20260503-141435-gemini-review.md.
 
 - 2026-05-03T14:14:35+05:00 - Route jarvis-20260503141020: Gemini review decision=accept risk=low.
+
+- 2026-05-04T18:42:39+05:00 - Route jarvis-20260504184239 for jarvis: chose codex with model gpt-5.3-codex (fallback gemini / gemini-3.1-pro-preview; low risk). Reason: The task requires updating Qwen agent code to read the default model from the model registry and derive VALID_AGENTS from MODEL_REGISTRY keys, which are executable provider labels.
+
+- 2026-05-04T18:43:42+05:00 - Codex started Qwen registry cleanup: update Qwen defaults/valid agents from model_registry and add tests for executable vs registry-only model labels.
+
+- 2026-05-04T18:44:57+05:00 - Codex completed Qwen registry cleanup; python3 -m unittest discover passed with 29 tests.
+
+- 2026-05-04T18:45:27+05:00 - Route jarvis-20260504184239: Codex prompt prepared for launch.
+
+- 2026-05-04T18:45:46+05:00 - Route jarvis-20260504184239: post-Codex Gemini review saved to _ai_state/runs/20260504-184546-gemini-review.md.
+
+- 2026-05-04T18:45:46+05:00 - Route jarvis-20260504184239: Gemini review decision=accept risk=low.
