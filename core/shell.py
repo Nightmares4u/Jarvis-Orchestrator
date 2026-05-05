@@ -15,11 +15,12 @@ from typing import IO
 
 from core import planner
 from core import state
+from core import usage
 
 
 PROMPT = "jarvis> "
 BANNER = (
-    "Jarvis interactive shell (v1.0-alpha.3 foundation).\n"
+    "Jarvis interactive shell (v1.0-alpha.5 planning governor).\n"
     "Type 'help' for commands. Type 'exit' or 'quit' to leave."
 )
 HELP_TEXT = (
@@ -30,6 +31,9 @@ HELP_TEXT = (
     "  start <project> project\n"
     "                       Bootstrap a project session and show its memory.\n"
     "  project              Show the active project.\n"
+    "  usage                Show model-family usage pressure.\n"
+    "  usage set <family> <status>\n"
+    "                       Update usage pressure (e.g. usage set claude low).\n"
     "  route <objective>    Show the equivalent `python3 cli.py route` command.\n"
     "  plan <objective>     Run planner classification and prepare a packet.\n"
     "  plan <<              Enter/paste a multi-line objective; end with '.'.\n"
@@ -57,6 +61,7 @@ SHELL_KEYWORDS = {
     "project",
     "route",
     "plan",
+    "usage",
 }
 DEFAULT_MULTILINE_MARKER = "."
 FALLBACK_MULTILINE_MARKERS = {"EOF", "END"}
@@ -101,10 +106,23 @@ def _handle_plan(
     decision = planner.decide(objective, project_name=project_name)
     _print(stdout, "Planner decision:")
     _print(stdout, f"  planner_needed: {decision.planner_needed}")
+    _print(stdout, f"  impact_level: {decision.impact_level}")
+    _print(stdout, f"  domain_tags: {', '.join(decision.domain_tags)}")
+    _print(stdout, f"  task_complexity: {decision.task_complexity}")
+    _print(stdout, f"  prompt_quality: {decision.prompt_quality}")
+    _print(stdout, f"  scope_size: {decision.scope_size}")
+    _print(stdout, f"  expected_agent_loops: {decision.expected_agent_loops}")
+    _print(stdout, f"  expected_usage: {decision.expected_usage}")
     _print(stdout, f"  planner_family: {decision.planner_family}")
-    _print(stdout, f"  reasoning_effort: {decision.reasoning_effort}")
-    _print(stdout, f"  execution: {decision.execution_agent_recommendation}")
-    _print(stdout, f"  review: {decision.review_agent_recommendation}")
+    _print(stdout, f"  planner_model: {decision.planner_model}")
+    _print(stdout, f"  planner_effort: {decision.planner_effort}")
+    _print(stdout, f"  executor_agent: {decision.executor_agent}")
+    _print(stdout, f"  executor_model: {decision.executor_model}")
+    _print(stdout, f"  executor_effort: {decision.executor_effort}")
+    _print(stdout, f"  reviewer_agent: {decision.reviewer_agent}")
+    _print(stdout, f"  reviewer_model: {decision.reviewer_model}")
+    _print(stdout, f"  escalation_policy: {decision.escalation_policy}")
+    _print(stdout, f"  conservation_notes: {decision.conservation_notes}")
     _print(stdout, f"  confidence: {decision.confidence}")
     triggers = ", ".join(decision.triggers) if decision.triggers else "(none)"
     _print(stdout, f"  triggers: {triggers}")
@@ -131,9 +149,28 @@ def _handle_plan(
     _print(stdout, f"\nPlanner packet prepared: {relative}")
     _print(
         stdout,
-        f"Review the packet, then send it to {decision.planner_family} manually "
+        f"Review the packet, then send it to {decision.planner_model} manually "
         "if you approve the spend. Jarvis will not call frontier models on its own.",
     )
+
+
+def _handle_usage(argument: str, *, stdout: IO[str]) -> None:
+    parts = shlex.split(argument)
+    if not parts:
+        _print(stdout, usage.format_usage_state())
+        return
+    if len(parts) == 3 and parts[0].lower() == "set":
+        family = parts[1].lower()
+        status = parts[2].lower()
+        try:
+            current = usage.save_usage_state({family: status})
+        except ValueError as exc:
+            _print(stdout, f"Error: {exc}")
+            return
+        _print(stdout, f"Usage updated: {family}={status}")
+        _print(stdout, usage.format_usage_state(current))
+        return
+    _print(stdout, "Error: usage expects `usage` or `usage set <family> <status>`.")
 
 
 def _handle_route(
@@ -267,6 +304,9 @@ def run_shell(
             continue
         if command.name == "project":
             _print(stdout, f"Active project: {active_project or '(none)'}")
+            continue
+        if command.name == "usage":
+            _handle_usage(command.argument, stdout=stdout)
             continue
         if command.name == "route":
             objective = command.argument

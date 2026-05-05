@@ -20,6 +20,8 @@ MEMORY_FILES = [
     "AGENT_LESSONS.md",
     "PROJECT_PATTERNS.md",
     "MODEL_ROUTING.md",
+    "USAGE_POLICY.md",
+    "MAINTENANCE.md",
     "USER_NOTES.md",
 ]
 PROJECT_MEMORY_FILES = [

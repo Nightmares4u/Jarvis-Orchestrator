@@ -18,6 +18,7 @@ from core import model_registry
 from core import review
 from core import shell
 from core import state
+from core import usage
 from core.agents import claude, codex, gemini, qwen
 
 
@@ -187,6 +188,16 @@ def _create_parser() -> argparse.ArgumentParser:
     subparsers.add_parser(
         "memory",
         help="Print the persistent memory context loaded from memory/.",
+    )
+    usage_parser = subparsers.add_parser(
+        "usage",
+        help="Show or update model-family usage pressure.",
+    )
+    usage_parser.add_argument(
+        "usage_args",
+        nargs="*",
+        metavar="ARGS",
+        help="No args shows usage. Use: set <family> <status>.",
     )
     remember_parser = subparsers.add_parser(
         "remember",
@@ -865,6 +876,27 @@ def main(argv: list[str] | None = None) -> int:
             return _print_doctor()
         elif args.command == "memory":
             print(state.load_memory_context())
+        elif args.command == "usage":
+            if not args.usage_args:
+                print(usage.format_usage_state())
+            elif len(args.usage_args) == 3 and args.usage_args[0].lower() == "set":
+                try:
+                    current = usage.save_usage_state(
+                        {args.usage_args[1]: args.usage_args[2]}
+                    )
+                except ValueError as exc:
+                    print(f"Error: {exc}", file=sys.stderr)
+                    return 1
+                family = args.usage_args[1].lower()
+                status = args.usage_args[2].lower()
+                print(f"Usage updated: {family}={status}")
+                print(usage.format_usage_state(current))
+            else:
+                print(
+                    "Error: usage expects no args or `usage set <family> <status>`.",
+                    file=sys.stderr,
+                )
+                return 1
         elif args.command == "remember":
             try:
                 timestamp = state.append_user_note(args.note)

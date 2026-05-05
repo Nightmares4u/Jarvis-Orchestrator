@@ -271,3 +271,13 @@
 - 2026-05-05T19:14:37+05:00 - Route review-jarvis-20260505191437: Gemini review decision=accept risk=low.
 
 - 2026-05-05T19:14:37+05:00 - Route review-jarvis-20260505191437: automatic escalation required; Claude/Opus audit packet saved to _ai_state/runs/20260505-191437-claude-prompt.md. Reasons: Diff touches high-risk Jarvis file(s): cli.py, core/agents/claude.py, core/agents/codex.py, core/agents/qwen.py, core/state.py. | Diff changes routing, provider/API, shell, git, review, state, or safety behavior. | Changed file count is 14, above the 5-file threshold.
+
+- 2026-05-05T19:28:52+05:00 - Route failed for jarvis: Qwen returned invalid JSON.
+
+- 2026-05-05T19:33:26+05:00 - Route failed for jarvis: Qwen returned invalid JSON.
+
+- 2026-05-05T19:46:17+05:00 - Review for jarvis saved to _ai_state/runs/20260505-194617-gemini-review.md.
+
+- 2026-05-05T19:46:17+05:00 - Route review-jarvis-20260505194617: Gemini review decision=accept risk=medium.
+
+- 2026-05-05T19:46:17+05:00 - Route review-jarvis-20260505194617: automatic escalation required; Claude/Opus audit packet saved to _ai_state/runs/20260505-194617-claude-prompt.md. Reasons: Gemini risk level is medium. | Diff touches high-risk Jarvis file(s): cli.py, core/state.py. | Diff changes routing, provider/API, shell, git, review, state, or safety behavior. | Changed file count is 14, above the 5-file threshold.

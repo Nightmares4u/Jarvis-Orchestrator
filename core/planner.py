@@ -13,20 +13,34 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable
 
+from core import model_registry
 from core import state
+from core import usage
 
 
 PLANNER_GPT_5_5 = "gpt-5.5"
 PLANNER_OPUS_4_7 = "claude-opus-4.7"
+PLANNER_GEMINI = "gemini"
 PLANNER_NONE = "none"
 
 EFFORT_NONE = "none"
+EFFORT_LOW = "low"
+EFFORT_MEDIUM = "medium"
 EFFORT_HIGH = "high"
 EFFORT_XHIGH = "xhigh"
 EFFORT_MAX = "max"
 
-VALID_PLANNERS = (PLANNER_GPT_5_5, PLANNER_OPUS_4_7, PLANNER_NONE)
-VALID_EFFORTS = (EFFORT_HIGH, EFFORT_XHIGH, EFFORT_MAX, EFFORT_NONE)
+VALID_PLANNERS = (PLANNER_GEMINI, PLANNER_GPT_5_5, PLANNER_OPUS_4_7, PLANNER_NONE)
+VALID_EFFORTS = (
+    EFFORT_LOW,
+    EFFORT_MEDIUM,
+    EFFORT_HIGH,
+    EFFORT_XHIGH,
+    EFFORT_MAX,
+    EFFORT_NONE,
+)
+
+IMPACT_LEVELS = ("L0", "L1", "M1", "M2", "M3", "H1", "H2", "H3")
 
 
 SYSTEMS_KEYWORDS = (
@@ -39,6 +53,8 @@ SYSTEMS_KEYWORDS = (
     "version",
     "cli",
     "command line",
+    "command",
+    "shell",
     "argparse",
     "subcommand",
     "routing",
@@ -49,6 +65,8 @@ SYSTEMS_KEYWORDS = (
     "policy",
     "test strategy",
     "test plan",
+    "test",
+    "tests",
     "ci",
     "pipeline",
     "backend",
@@ -78,6 +96,8 @@ DESIGN_KEYWORDS = (
     "landing page",
     "component",
     "page",
+    "dashboard",
+    "workflow",
 )
 
 REFACTOR_KEYWORDS = (
@@ -126,6 +146,22 @@ HIGH_IMPACT_KEYWORDS = (
     "beta",
     "ship",
     "launch",
+    "urgent",
+    "critical",
+    "premium",
+    "governor",
+    "usage",
+)
+
+MEMORY_REVIEW_KEYWORDS = (
+    "memory",
+    "summary",
+    "summaries",
+    "compression",
+    "compaction",
+    "review",
+    "audit",
+    "packet",
 )
 
 
@@ -141,6 +177,22 @@ class PlannerDecision:
     review_agent_recommendation: str
     confidence: float = 0.0
     triggers: tuple[str, ...] = field(default_factory=tuple)
+    impact_level: str = "L0"
+    domain_tags: tuple[str, ...] = field(default_factory=tuple)
+    task_complexity: str = "trivial"
+    prompt_quality: str = "thin"
+    scope_size: str = "tiny"
+    expected_agent_loops: str = "0-1"
+    expected_usage: str = "minimal"
+    planner_model: str = PLANNER_NONE
+    planner_effort: str = EFFORT_NONE
+    executor_agent: str = "qwen"
+    executor_model: str = "qwen2.5-coder:7b"
+    executor_effort: str = EFFORT_MEDIUM
+    reviewer_agent: str = "none"
+    reviewer_model: str = "none"
+    escalation_policy: str = "No escalation expected."
+    conservation_notes: str = "No premium usage expected."
 
     def as_dict(self) -> dict:
         return {
@@ -152,6 +204,22 @@ class PlannerDecision:
             "review_agent_recommendation": self.review_agent_recommendation,
             "confidence": self.confidence,
             "triggers": list(self.triggers),
+            "impact_level": self.impact_level,
+            "domain_tags": list(self.domain_tags),
+            "task_complexity": self.task_complexity,
+            "prompt_quality": self.prompt_quality,
+            "scope_size": self.scope_size,
+            "expected_agent_loops": self.expected_agent_loops,
+            "expected_usage": self.expected_usage,
+            "planner_model": self.planner_model,
+            "planner_effort": self.planner_effort,
+            "executor_agent": self.executor_agent,
+            "executor_model": self.executor_model,
+            "executor_effort": self.executor_effort,
+            "reviewer_agent": self.reviewer_agent,
+            "reviewer_model": self.reviewer_model,
+            "escalation_policy": self.escalation_policy,
+            "conservation_notes": self.conservation_notes,
         }
 
 
@@ -177,11 +245,272 @@ def _is_small_obvious_code_task(text: str, words: int) -> bool:
     return False
 
 
+def _domain_tags(
+    text: str,
+    *,
+    systems_hits: list[str],
+    design_hits: list[str],
+    refactor_hits: list[str],
+    high_impact_hits: list[str],
+) -> tuple[str, ...]:
+    tags: list[str] = []
+    if systems_hits:
+        tags.append("technical")
+    if _contains_any(text, ("git", "branch", "merge", "rebase", "release", "tag")):
+        tags.append("git")
+    if _contains_any(text, ("cli", "command line", "argparse", "subcommand")):
+        tags.append("cli")
+    if _contains_any(text, ("routing", "router", "model registry", "registry")):
+        tags.append("routing")
+    if design_hits:
+        tags.append("frontend_ui_ux_product")
+    if refactor_hits:
+        tags.append("refactor_architecture")
+    if high_impact_hits:
+        tags.append("high_impact")
+    if _contains_any(text, MEMORY_REVIEW_KEYWORDS):
+        tags.append("memory_review")
+    if _contains_any(text, ("hrm", "human resource", "human resources")):
+        tags.append("hrm")
+    if not tags:
+        tags.append("routine")
+    return tuple(dict.fromkeys(tags))
+
+
+def _prompt_quality(words: int, text: str) -> str:
+    if not text.strip():
+        return "empty"
+    if words <= 8:
+        return "thin"
+    if words >= 45 or "\n" in text or "constraints:" in text:
+        return "detailed"
+    return "adequate"
+
+
+def _scope_size(words: int, text: str) -> str:
+    if _contains_any(
+        text,
+        (
+            "whole system",
+            "entire codebase",
+            "across the project",
+            "across the repo",
+            "across the entire frontend",
+            "entire frontend",
+            "entire product",
+            "from scratch",
+            "everything",
+        ),
+    ):
+        return "broad"
+    if words >= 80:
+        return "large"
+    if words >= 35 or _contains_any(text, ("multiple", "multi-file", "across")):
+        return "medium"
+    if words >= 12:
+        return "small"
+    return "tiny"
+
+
+def _task_complexity(impact_level: str, scope_size: str) -> str:
+    if impact_level in {"H2", "H3"}:
+        return "critical"
+    if impact_level in {"M3", "H1"} or scope_size in {"large", "broad"}:
+        return "high"
+    if impact_level == "M2" or scope_size == "medium":
+        return "medium"
+    if impact_level in {"L1", "M1"}:
+        return "low"
+    return "trivial"
+
+
+def _expected_loops(impact_level: str, scope_size: str) -> str:
+    if impact_level in {"H2", "H3"} or scope_size == "broad":
+        return "4+"
+    if impact_level in {"M3", "H1"} or scope_size == "large":
+        return "2-4"
+    if impact_level in {"M1", "M2"} or scope_size in {"small", "medium"}:
+        return "1-2"
+    return "0-1"
+
+
+def classify_impact(objective: str) -> str:
+    """Classify an objective into the Jarvis L0-H3 impact scale."""
+
+    text = objective.strip().lower()
+    words = _word_count(objective)
+    if not text:
+        return "L0"
+
+    systems_hits = _contains_any(text, SYSTEMS_KEYWORDS)
+    design_hits = _contains_any(text, DESIGN_KEYWORDS)
+    refactor_hits = _contains_any(text, REFACTOR_KEYWORDS)
+    high_impact_hits = _contains_any(text, HIGH_IMPACT_KEYWORDS)
+    scope = _scope_size(words, text)
+
+    if _is_small_obvious_code_task(text, words) and not refactor_hits and not systems_hits:
+        return "L1" if "plan" in text else "L0"
+
+    if scope == "broad" and (refactor_hits or high_impact_hits):
+        if systems_hits or design_hits or _contains_any(text, ("release-critical", "critical", "urgent")):
+            return "H3"
+        return "H2"
+
+    if (
+        _contains_any(text, ("release-critical", "critical", "urgent", "launch"))
+        and (systems_hits or design_hits or refactor_hits)
+    ):
+        return "H2"
+
+    if words >= 70 and (systems_hits or design_hits or refactor_hits or high_impact_hits):
+        return "H1"
+
+    if (
+        refactor_hits
+        and words >= 14
+        and _contains_any(text, ("detailed", "policy", "review flow", "staged"))
+    ):
+        return "H1"
+
+    if refactor_hits and (systems_hits or design_hits or scope in {"medium", "large"}):
+        return "M3"
+
+    if systems_hits and high_impact_hits:
+        return "M3"
+
+    if systems_hits or (design_hits and high_impact_hits):
+        return "M2"
+
+    if design_hits or _contains_any(text, MEMORY_REVIEW_KEYWORDS):
+        return "M1" if words < 35 else "M2"
+
+    if words >= 25:
+        return "M1"
+    if words >= 10:
+        return "L1"
+    return "L0"
+
+
+def _is_frontend_product_heavy(domain_tags: tuple[str, ...]) -> bool:
+    return "frontend_ui_ux_product" in domain_tags
+
+
+def _planner_agent_for_model(planner_model: str) -> str:
+    if planner_model == PLANNER_GEMINI:
+        return "gemini"
+    if planner_model == PLANNER_GPT_5_5:
+        return "codex"
+    if planner_model == PLANNER_OPUS_4_7:
+        return "claude"
+    return "none"
+
+
+def _planner_model_label(planner_model: str) -> str:
+    if planner_model == PLANNER_GEMINI:
+        return model_registry.default_model_for_agent("gemini")
+    return planner_model
+
+
+def _base_planner_for_impact(
+    impact_level: str,
+    domain_tags: tuple[str, ...],
+) -> tuple[str, str]:
+    frontend_product = _is_frontend_product_heavy(domain_tags)
+    technical = any(tag in domain_tags for tag in ("technical", "git", "cli", "routing"))
+
+    if impact_level == "L0":
+        return PLANNER_NONE, EFFORT_NONE
+    if impact_level in {"L1", "M1"}:
+        return PLANNER_GEMINI, EFFORT_LOW if impact_level == "L1" else EFFORT_MEDIUM
+    if impact_level == "M2":
+        return PLANNER_GPT_5_5, EFFORT_MEDIUM
+    if impact_level in {"M3", "H1"}:
+        return PLANNER_GPT_5_5, EFFORT_HIGH
+    if impact_level == "H2":
+        if frontend_product:
+            return PLANNER_OPUS_4_7, EFFORT_HIGH
+        return PLANNER_GPT_5_5, EFFORT_XHIGH if technical else EFFORT_HIGH
+    if impact_level == "H3":
+        if frontend_product:
+            return PLANNER_OPUS_4_7, EFFORT_XHIGH
+        return PLANNER_GPT_5_5, EFFORT_XHIGH
+    return PLANNER_NONE, EFFORT_NONE
+
+
+def _apply_usage_pressure(
+    planner_model: str,
+    effort: str,
+    impact_level: str,
+    domain_tags: tuple[str, ...],
+    current_usage: dict[str, str],
+) -> tuple[str, str, list[str], str]:
+    notes: list[str] = []
+    execution_strategy = "normal scoped execution"
+    frontend_product = _is_frontend_product_heavy(domain_tags)
+    serious = IMPACT_LEVELS.index(impact_level) >= IMPACT_LEVELS.index("M2")
+
+    if current_usage.get("codex") == "low":
+        execution_strategy = "staged execution with smaller Codex batches"
+        notes.append(
+            "Codex usage is low; keep M2+ planning premium when it prevents expensive rework, then execute in smaller stages."
+        )
+
+    if current_usage.get("codex") == "exhausted" and planner_model == PLANNER_GPT_5_5:
+        notes.append(
+            "Codex/GPT usage is exhausted; prepare the GPT-5.5 packet but require explicit manual approval before any spend."
+        )
+
+    if current_usage.get("claude") == "low" and planner_model == PLANNER_OPUS_4_7:
+        critical_design = impact_level in {"H2", "H3"} and frontend_product
+        if not critical_design:
+            planner_model = PLANNER_GPT_5_5 if serious else PLANNER_GEMINI
+            effort = EFFORT_HIGH if serious else EFFORT_MEDIUM
+            notes.append(
+                "Claude usage is low; Opus suppressed because this is not critical H2/H3 design/product work."
+            )
+        else:
+            notes.append(
+                "Claude usage is low, but H2/H3 design/product impact allows an Opus packet. Do not auto-launch it."
+            )
+
+    if current_usage.get("claude") == "exhausted" and planner_model == PLANNER_OPUS_4_7:
+        planner_model = PLANNER_GPT_5_5 if serious else PLANNER_GEMINI
+        effort = EFFORT_XHIGH if impact_level in {"H2", "H3"} else EFFORT_HIGH
+        notes.append("Claude usage is exhausted; Opus replaced with non-Claude planning.")
+
+    if current_usage.get("gemini") == "abundant":
+        notes.append(
+            "Gemini is abundant; use it for review, summaries, memory compaction, audit packets, and low-risk planning."
+        )
+
+    return planner_model, effort, notes, execution_strategy
+
+
+def _expected_usage(
+    planner_model: str,
+    effort: str,
+    executor_effort: str,
+    reviewer_model: str,
+    current_usage: dict[str, str],
+) -> str:
+    planner_agent = _planner_agent_for_model(planner_model)
+    planner_label = "none" if planner_model == PLANNER_NONE else f"{planner_agent}/{_planner_model_label(planner_model)} {effort}"
+    return (
+        f"planner={planner_label}; "
+        f"executor=codex/{model_registry.default_model_for_agent('codex')} {executor_effort}; "
+        f"reviewer=gemini/{reviewer_model}; "
+        f"pressure codex={current_usage.get('codex', 'unknown')}, "
+        f"claude={current_usage.get('claude', 'unknown')}, "
+        f"gemini={current_usage.get('gemini', 'unknown')}"
+    )
+
+
 def decide(
     objective: str,
     *,
     project_name: str = "",
     repo_status: str = "",
+    usage_state: dict[str, str] | None = None,
 ) -> PlannerDecision:
     """Classify an objective and recommend a planner if one is needed."""
 
@@ -199,12 +528,29 @@ def decide(
             review_agent_recommendation="none",
             confidence=0.0,
             triggers=(),
+            planner_model=PLANNER_NONE,
+            planner_effort=EFFORT_NONE,
         )
 
+    current_usage = (
+        dict(usage_state) if usage_state is not None else usage.load_usage_state()
+    )
     systems_hits = _contains_any(text, SYSTEMS_KEYWORDS)
     design_hits = _contains_any(text, DESIGN_KEYWORDS)
     refactor_hits = _contains_any(text, REFACTOR_KEYWORDS)
     high_impact_hits = _contains_any(text, HIGH_IMPACT_KEYWORDS)
+    impact_level = classify_impact(objective)
+    prompt_quality = _prompt_quality(words, objective)
+    scope_size = _scope_size(words, text)
+    domain_tags = _domain_tags(
+        text,
+        systems_hits=systems_hits,
+        design_hits=design_hits,
+        refactor_hits=refactor_hits,
+        high_impact_hits=high_impact_hits,
+    )
+    task_complexity = _task_complexity(impact_level, scope_size)
+    expected_agent_loops = _expected_loops(impact_level, scope_size)
 
     if systems_hits:
         triggers.append("systems_planning")
@@ -217,85 +563,17 @@ def decide(
     if words <= 8 and (refactor_hits or high_impact_hits or systems_hits or design_hits):
         triggers.append("vague_high_impact")
 
-    if _is_small_obvious_code_task(text, words) and not (
-        refactor_hits or high_impact_hits
-    ):
-        return PlannerDecision(
-            planner_needed=False,
-            planner_family=PLANNER_NONE,
-            reasoning_effort=EFFORT_NONE,
-            reason=(
-                "Small, obvious code change; route directly to Codex without a "
-                "frontier planner."
-            ),
-            execution_agent_recommendation="codex",
-            review_agent_recommendation="gemini",
-            confidence=0.8,
-            triggers=tuple(triggers),
-        )
+    if words >= 25 and not (systems_hits or design_hits or refactor_hits or high_impact_hits):
+        triggers.append("long_detailed_prompt")
 
-    if not (systems_hits or design_hits or refactor_hits or high_impact_hits):
-        if words >= 25:
-            triggers.append("long_detailed_prompt")
-            return PlannerDecision(
-                planner_needed=False,
-                planner_family=PLANNER_NONE,
-                reasoning_effort=EFFORT_NONE,
-                reason=(
-                    "Objective is detailed but does not match planner triggers; "
-                    "route through normal Qwen pipeline."
-                ),
-                execution_agent_recommendation="codex",
-                review_agent_recommendation="gemini",
-                confidence=0.6,
-                triggers=tuple(triggers),
-            )
-        return PlannerDecision(
-            planner_needed=False,
-            planner_family=PLANNER_NONE,
-            reasoning_effort=EFFORT_NONE,
-            reason=(
-                "Objective looks routine; let Qwen route to the appropriate "
-                "executor without a frontier planner."
-            ),
-            execution_agent_recommendation="codex",
-            review_agent_recommendation="gemini",
-            confidence=0.55,
-            triggers=tuple(triggers),
-        )
-
-    design_weight = len(design_hits) + (1 if refactor_hits and not systems_hits else 0)
-    systems_weight = len(systems_hits) + (1 if refactor_hits and systems_hits else 0)
-
-    if design_weight > systems_weight:
-        family = PLANNER_OPUS_4_7
-        execution = "codex"
-        review = "gemini"
-        if refactor_hits or high_impact_hits or words >= 40:
-            effort = EFFORT_MAX
-        elif design_weight >= 2:
-            effort = EFFORT_XHIGH
-        else:
-            effort = EFFORT_HIGH
-        reason = (
-            "Frontend/design/UX or broad architecture/refactor signals; "
-            "Claude Opus 4.7 is the right planner for taste and product judgment."
-        )
-    else:
-        family = PLANNER_GPT_5_5
-        execution = "codex"
-        review = "gemini"
-        if high_impact_hits or refactor_hits or words >= 40:
-            effort = EFFORT_XHIGH
-        else:
-            effort = EFFORT_HIGH
-        reason = (
-            "Systems/process signals (git, release, CLI, routing, registry, "
-            "safety, or test strategy); GPT-5.5 is the right planner."
-        )
-
-    if "vague_high_impact" in triggers and effort == EFFORT_HIGH:
-        effort = EFFORT_XHIGH
+    planner_model, effort = _base_planner_for_impact(impact_level, domain_tags)
+    planner_model, effort, usage_notes, execution_strategy = _apply_usage_pressure(
+        planner_model,
+        effort,
+        impact_level,
+        domain_tags,
+        current_usage,
+    )
 
     confidence = min(
         0.95,
@@ -305,16 +583,100 @@ def decide(
         + (0.1 if refactor_hits else 0.0)
         + (0.1 if high_impact_hits else 0.0),
     )
+    if impact_level in {"L0", "L1", "M1"}:
+        confidence = max(confidence, 0.65)
+    if planner_model == PLANNER_NONE:
+        confidence = max(confidence, 0.55)
+
+    executor_effort = EFFORT_HIGH if impact_level in {"H1", "H2", "H3"} else EFFORT_MEDIUM
+    reviewer_model = model_registry.default_model_for_agent("gemini")
+    reviewer_agent = "gemini" if impact_level != "L0" else "none"
+
+    if planner_model == PLANNER_NONE:
+        reason = (
+            "L0 trivial/routine work; no planner is needed. Route directly to "
+            "the executor if execution is still required."
+        )
+        execution = "codex"
+        review = reviewer_agent
+    elif planner_model == PLANNER_GEMINI:
+        reason = (
+            f"{impact_level} low-risk planning; Gemini is the cheapest safe "
+            "planner and can also produce summaries or audit packets."
+        )
+        execution = "codex"
+        review = "gemini"
+    elif planner_model == PLANNER_OPUS_4_7:
+        reason = (
+            f"{impact_level} frontend/UI/UX/product-heavy work; Opus 4.7 is "
+            "the premium planner/auditor for taste, product feel, and high-impact design decisions."
+        )
+        execution = "codex"
+        review = "gemini"
+    else:
+        reason = (
+            f"{impact_level} technical/system planning; Codex 5.5 is the "
+            "premium planner because bad planning would likely waste execution/debugging loops."
+        )
+        execution = "codex"
+        review = "gemini"
+
+    if planner_model == PLANNER_OPUS_4_7:
+        escalation_policy = (
+            "Prepare an Opus packet and warn before spend. Do not auto-launch Opus."
+        )
+    elif impact_level == "H3" and planner_model == PLANNER_GPT_5_5:
+        escalation_policy = (
+            "Use Codex 5.5 xhigh staged planning, require Gemini review, and prepare an Opus audit packet if the plan affects UX/product or broad architecture."
+        )
+    else:
+        escalation_policy = (
+            "Escalate only after repeated Codex failure, release-critical audit needs, or scope expansion."
+        )
+
+    conservation_notes = " ".join(usage_notes).strip()
+    if not conservation_notes:
+        conservation_notes = (
+            "Choose the cheapest safe path; no scarce premium pressure changed the route."
+        )
+    if execution_strategy != "normal scoped execution":
+        conservation_notes += f" Execution strategy: {execution_strategy}."
+
+    planner_needed = planner_model != PLANNER_NONE
 
     return PlannerDecision(
-        planner_needed=True,
-        planner_family=family,
+        planner_needed=planner_needed,
+        planner_family=planner_model,
         reasoning_effort=effort,
         reason=reason,
         execution_agent_recommendation=execution,
         review_agent_recommendation=review,
         confidence=round(confidence, 2),
         triggers=tuple(triggers),
+        impact_level=impact_level,
+        domain_tags=domain_tags,
+        task_complexity=task_complexity,
+        prompt_quality=prompt_quality,
+        scope_size=scope_size,
+        expected_agent_loops=expected_agent_loops,
+        expected_usage=_expected_usage(
+            planner_model,
+            effort,
+            executor_effort,
+            reviewer_model,
+            current_usage,
+        ),
+        planner_model=_planner_model_label(planner_model),
+        planner_effort=effort,
+        executor_agent="codex" if execution == "codex" else execution,
+        executor_model=model_registry.default_model_for_agent("codex")
+        if execution == "codex"
+        else model_registry.default_model_for_agent("qwen"),
+        executor_effort=executor_effort,
+        reviewer_agent=reviewer_agent,
+        reviewer_model=reviewer_model if reviewer_agent == "gemini" else "none",
+        escalation_policy=escalation_policy,
+        conservation_notes=conservation_notes,
     )
 
 
@@ -328,6 +690,23 @@ PACKET_CONSTRAINTS = (
 
 PACKET_OUTPUT_FORMAT = (
     "Return a structured plan with:\n"
+    "- impact_level\n"
+    "- domain_tags\n"
+    "- task_complexity\n"
+    "- prompt_quality\n"
+    "- scope_size\n"
+    "- expected_agent_loops\n"
+    "- expected_usage\n"
+    "- planner_family\n"
+    "- planner_model\n"
+    "- planner_effort\n"
+    "- executor_agent\n"
+    "- executor_model\n"
+    "- executor_effort\n"
+    "- reviewer_agent\n"
+    "- reviewer_model\n"
+    "- escalation_policy\n"
+    "- conservation_notes\n"
     "- Goal restatement\n"
     "- Assumptions and open questions\n"
     "- Step-by-step implementation plan\n"
@@ -350,6 +729,7 @@ def build_packet(
 
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     triggers = ", ".join(decision.triggers) if decision.triggers else "(none)"
+    domain_tags = ", ".join(decision.domain_tags) if decision.domain_tags else "(none)"
 
     constraints = "\n".join(f"- {item}" for item in PACKET_CONSTRAINTS)
     repo_block = repo_status.strip() or "(no repo status captured)"
@@ -361,8 +741,8 @@ def build_packet(
     )
 
     recommended_prompt = (
-        f"You are acting as a senior frontier planner ({decision.planner_family} "
-        f"at reasoning effort '{decision.reasoning_effort}') for Project Jarvis. "
+        f"You are acting as a senior frontier planner ({decision.planner_model} "
+        f"at reasoning effort '{decision.planner_effort}') for Project Jarvis. "
         f"Plan the work for the objective below. Do not execute it. "
         f"Respect the constraints. Produce the structured plan in the requested "
         f"output format.\n\n"
@@ -374,11 +754,30 @@ def build_packet(
         f"- Generated: {timestamp}\n"
         f"- Project: {project_name or '(unspecified)'}\n"
         f"- Planner family: {decision.planner_family}\n"
+        f"- Planner model: {decision.planner_model}\n"
         f"- Reasoning effort: {decision.reasoning_effort}\n"
         f"- Confidence: {decision.confidence}\n"
         f"- Triggers: {triggers}\n"
         f"- Execution recommendation: {decision.execution_agent_recommendation}\n"
         f"- Review recommendation: {decision.review_agent_recommendation}\n\n"
+        f"## Planner Decision Summary\n\n"
+        f"- impact_level: {decision.impact_level}\n"
+        f"- domain_tags: {domain_tags}\n"
+        f"- task_complexity: {decision.task_complexity}\n"
+        f"- prompt_quality: {decision.prompt_quality}\n"
+        f"- scope_size: {decision.scope_size}\n"
+        f"- expected_agent_loops: {decision.expected_agent_loops}\n"
+        f"- expected_usage: {decision.expected_usage}\n"
+        f"- planner_family: {decision.planner_family}\n"
+        f"- planner_model: {decision.planner_model}\n"
+        f"- planner_effort: {decision.planner_effort}\n"
+        f"- executor_agent: {decision.executor_agent}\n"
+        f"- executor_model: {decision.executor_model}\n"
+        f"- executor_effort: {decision.executor_effort}\n"
+        f"- reviewer_agent: {decision.reviewer_agent}\n"
+        f"- reviewer_model: {decision.reviewer_model}\n"
+        f"- escalation_policy: {decision.escalation_policy}\n"
+        f"- conservation_notes: {decision.conservation_notes}\n\n"
         f"## User Objective\n\n{objective.strip()}\n\n"
         f"## Decision Reason\n\n{decision.reason}\n\n"
         f"## Repo Status Summary\n\n{repo_block}\n\n"
@@ -389,7 +788,7 @@ def build_packet(
         f"## Constraints\n\n{constraints}\n\n"
         f"## Next Step\n\n"
         f"Jarvis prepared this packet but did not call any frontier model. "
-        f"Review the packet, then send it to {decision.planner_family} manually "
+        f"Review the packet, then send it to {decision.planner_model} manually "
         f"if you approve the spend.\n"
     )
 
@@ -406,6 +805,7 @@ def write_packet(packet_text: str, *, runs_dir: Path | None = None) -> Path:
 
 
 REQUIRED_PACKET_SECTIONS = (
+    "## Planner Decision Summary",
     "## User Objective",
     "## Decision Reason",
     "## Repo Status Summary",

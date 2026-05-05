@@ -17,8 +17,10 @@ purpose so paid frontier usage stays explicit and approved.
 
 ## Frontier Planners (current set)
 
-Only two families are valid planner targets in v1.0-alpha.3:
+Planner targets in v1.0-alpha.5:
 
+- `gemini-2.5-flash` for low-risk L1/M1 planning, summaries, audit packets,
+  and memory/context compression when Gemini capacity is abundant.
 - `gpt-5.5` for systems/process planning: git workflow, release strategy,
   branch strategy, CLI behavior, backend architecture, routing/model-registry
   logic, safety policy, and test strategy.
@@ -31,17 +33,34 @@ added later without churning callers.
 
 ## Reasoning Effort
 
-Supported planner efforts: `high`, `xhigh`, and `max` (Opus only). Defaults
-target `high`; broad scope or vague-but-high-impact prompts escalate to
-`xhigh`. Cross-cutting Opus refactors can request `max`.
+Supported planner efforts: `low`, `medium`, `high`, `xhigh`, and `max` (Opus
+only). L1/M1 planning can use Gemini low/medium. M2 technical planning uses
+Codex 5.5 medium. M3/H1 uses high. H2/H3 can use xhigh when bad planning would
+create costly rework.
 
 ## Decision Output
 
 `core/planner.decide(...)` returns a `PlannerDecision` with:
 
 - `planner_needed`
-- `planner_family` (one of `gpt-5.5`, `claude-opus-4.7`, `none`)
+- `impact_level`
+- `domain_tags`
+- `task_complexity`
+- `prompt_quality`
+- `scope_size`
+- `expected_agent_loops`
+- `expected_usage`
+- `planner_family` (one of `gemini`, `gpt-5.5`, `claude-opus-4.7`, `none`)
+- `planner_model`
+- `planner_effort`
 - `reasoning_effort` (`high` / `xhigh` / `max` / `none`)
+- `executor_agent`
+- `executor_model`
+- `executor_effort`
+- `reviewer_agent`
+- `reviewer_model`
+- `escalation_policy`
+- `conservation_notes`
 - `reason`
 - `execution_agent_recommendation`
 - `review_agent_recommendation`
