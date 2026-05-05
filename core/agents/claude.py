@@ -54,10 +54,12 @@ def build_escalation_prompt(
     decision_block = "No Qwen routing decision was provided."
     if qwen_decision:
         agent = str(qwen_decision.get("agent", "")).strip() or "Not provided."
+        model = str(qwen_decision.get("model", "")).strip() or "Not provided."
         risk_level = str(qwen_decision.get("risk_level", "")).strip() or "Not provided."
         reason = str(qwen_decision.get("reason", "")).strip() or "Not provided."
         decision_block = (
-            f"- Agent: {agent}\n- Risk level: {risk_level}\n- Reason: {reason}"
+            f"- Agent: {agent}\n- Model: {model}\n"
+            f"- Risk level: {risk_level}\n- Reason: {reason}"
         )
 
     upstream_block = (

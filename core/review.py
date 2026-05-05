@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 import re
 from datetime import datetime
@@ -13,6 +14,81 @@ from core.agents import claude
 
 GEMINI_REVIEW_DECISIONS = {"accept", "revise", "escalate", "reject"}
 GEMINI_REVIEW_RISK_LEVELS = {"low", "medium", "high"}
+MAX_CHANGED_FILES_BEFORE_ESCALATION = 5
+HIGH_RISK_REVIEW_FILES = {
+    "cli.py",
+    "core/agents/qwen.py",
+    "core/agents/codex.py",
+    "core/agents/claude.py",
+    "core/agents/gemini.py",
+    "core/model_registry.py",
+    "core/review.py",
+    "core/state.py",
+    "core/graph.py",
+    "core/arbitration.py",
+}
+CORE_ARCHITECTURE_TERMS = {
+    "agent",
+    "arbitration",
+    "architecture",
+    "claude",
+    "codex",
+    "escalation",
+    "gemini",
+    "graph",
+    "memory",
+    "model registry",
+    "provider",
+    "qwen",
+    "review",
+    "route",
+    "router",
+    "routing",
+    "state",
+}
+HIGH_RISK_DIFF_TERMS = {
+    "api_key",
+    "capture_output",
+    "codex exec",
+    "collect_project_git_review_context",
+    "git status",
+    "git diff",
+    "google_api_key",
+    "parse_gemini_review_decision",
+    "parse_route",
+    "pbcopy",
+    "prepare_escalation",
+    "run_gemini",
+    "shlex",
+    "subprocess",
+    "urlopen",
+    "urllib",
+}
+VERIFICATION_RISK_TERMS = {
+    "could not run tests",
+    "could not verify",
+    "failing test",
+    "no test coverage",
+    "no tests were run",
+    "not run",
+    "not verified",
+    "test failed",
+    "tests failed",
+    "unable to run tests",
+    "verification failed",
+    "verification missing",
+}
+
+
+@dataclass(frozen=True)
+class EscalationPolicyDecision:
+    """Deterministic local decision about whether Claude/Opus audit is required."""
+
+    required: bool
+    reasons: tuple[str, ...]
+    changed_files: tuple[str, ...]
+    audit_agent: str = "claude"
+    audit_model: str = "claude-opus-4.7"
 
 
 def build_gemini_diff_review_prompt(
@@ -162,6 +238,224 @@ def print_gemini_review_decision(decision: dict) -> None:
     print(f"- Recommended next action: {decision['recommended_next_action']}")
 
 
+def _parse_status_changed_files(status_output: str) -> list[str]:
+    """Return changed file paths from git status --short output."""
+    files: list[str] = []
+    for line in status_output.splitlines():
+        if not line.strip() or line.startswith("ERROR:"):
+            continue
+        path = line[3:].strip() if len(line) > 3 else line.strip()
+        if " -> " in path:
+            path = path.rsplit(" -> ", 1)[1].strip()
+        if path.startswith('"') and path.endswith('"'):
+            path = path[1:-1]
+        if path:
+            files.append(path)
+    return files
+
+
+def _parse_diff_stat_changed_files(diff_stat: str) -> list[str]:
+    """Return file paths from git diff --stat output when status is unavailable."""
+    files: list[str] = []
+    for line in diff_stat.splitlines():
+        if "|" not in line or line.lstrip().startswith(("ERROR:", "files changed")):
+            continue
+        path = line.split("|", 1)[0].strip()
+        if " => " in path:
+            path = path.rsplit(" => ", 1)[1].strip()
+        if path:
+            files.append(path)
+    return files
+
+
+def changed_files_from_git_context(git_context: dict) -> tuple[str, ...]:
+    """Extract a stable changed-file list from collected git review context."""
+    files = _parse_status_changed_files(git_context.get("git_status_short") or "")
+    files.extend(_parse_diff_stat_changed_files(git_context.get("git_diff_stat") or ""))
+
+    seen = set()
+    ordered = []
+    for path in files:
+        if path not in seen:
+            seen.add(path)
+            ordered.append(path)
+    return tuple(ordered)
+
+
+def _touches_high_risk_file(changed_files: tuple[str, ...]) -> bool:
+    return any(path in HIGH_RISK_REVIEW_FILES for path in changed_files)
+
+
+def _required_changes_touch_core_architecture(required_changes: list[str]) -> bool:
+    if not required_changes:
+        return False
+    text = " ".join(required_changes).lower()
+    return any(term in text for term in CORE_ARCHITECTURE_TERMS)
+
+
+def _diff_touches_high_risk_behavior(git_context: dict) -> bool:
+    diff_text = (git_context.get("git_diff") or "").lower()
+    if not diff_text:
+        return False
+    return any(term in diff_text for term in HIGH_RISK_DIFF_TERMS)
+
+
+def _verification_is_missing_or_failed(decision: dict, codex_output: str) -> bool:
+    text = " ".join(
+        [
+            codex_output,
+            decision.get("reason", ""),
+            decision.get("recommended_next_action", ""),
+            " ".join(decision.get("required_changes", [])),
+        ]
+    ).lower()
+    if not text.strip():
+        return False
+    return any(term in text for term in VERIFICATION_RISK_TERMS)
+
+
+def evaluate_codex_escalation_policy(
+    decision: dict,
+    git_context: dict,
+    codex_output: str = "",
+) -> EscalationPolicyDecision:
+    """Evaluate whether a reviewed Codex change needs Claude/Opus audit."""
+    changed_files = changed_files_from_git_context(git_context)
+    reasons: list[str] = []
+
+    if decision["decision"] == "escalate":
+        reasons.append("Gemini decision is escalate.")
+    if decision["risk_level"] in {"medium", "high"}:
+        reasons.append(f"Gemini risk level is {decision['risk_level']}.")
+    if _required_changes_touch_core_architecture(decision["required_changes"]):
+        reasons.append("Gemini required changes touch core architecture.")
+    if _touches_high_risk_file(changed_files):
+        high_risk_files = [
+            path for path in changed_files if path in HIGH_RISK_REVIEW_FILES
+        ]
+        reasons.append(
+            "Diff touches high-risk Jarvis file(s): "
+            + ", ".join(high_risk_files)
+            + "."
+        )
+    if _diff_touches_high_risk_behavior(git_context):
+        reasons.append(
+            "Diff changes routing, provider/API, shell, git, review, state, or safety behavior."
+        )
+    if len(changed_files) > MAX_CHANGED_FILES_BEFORE_ESCALATION:
+        reasons.append(
+            f"Changed file count is {len(changed_files)}, above the "
+            f"{MAX_CHANGED_FILES_BEFORE_ESCALATION}-file threshold."
+        )
+    if _verification_is_missing_or_failed(decision, codex_output):
+        reasons.append("Tests or verification failed, were missing, or could not be run.")
+
+    return EscalationPolicyDecision(
+        required=bool(reasons),
+        reasons=tuple(reasons),
+        changed_files=changed_files,
+    )
+
+
+def print_escalation_policy_decision(policy: EscalationPolicyDecision) -> None:
+    """Print the local escalation decision in a stable human format."""
+    print("\nAutomatic escalation policy:")
+    print(f"- Escalation required: {'yes' if policy.required else 'no'}")
+    print(f"- Audit target: {policy.audit_agent} / {policy.audit_model}")
+    print("- Changed files:")
+    if policy.changed_files:
+        for path in policy.changed_files:
+            print(f"  - {path}")
+    else:
+        print("  - (none)")
+    print("- Escalation reasons:")
+    if policy.reasons:
+        for reason in policy.reasons:
+            print(f"  - {reason}")
+    else:
+        print("  - (none)")
+
+
+def build_policy_escalation_upstream_notes(
+    objective: str,
+    decision: dict,
+    policy: EscalationPolicyDecision,
+    git_context: dict,
+    gemini_output: str,
+    codex_output: str,
+) -> str:
+    """Build the detailed notes embedded inside the Claude/Opus audit packet."""
+    decision_json = json.dumps(decision, indent=2, sort_keys=True)
+    reasons = "\n".join(f"- {reason}" for reason in policy.reasons) or "- (none)"
+    changed_files = "\n".join(f"- {path}" for path in policy.changed_files) or "- (none)"
+    diff_summary = git_context.get("git_diff_stat") or "(no diff)"
+    status = git_context.get("git_status_short") or "(clean)"
+    diff = git_context.get("git_diff") or "(no diff)"
+    return (
+        "Automatic escalation policy determined that this Codex change needs a "
+        "Claude/Opus audit before acceptance.\n\n"
+        "## Objective\n\n"
+        f"{objective.strip()}\n\n"
+        "## Changed Files\n\n"
+        f"{changed_files}\n\n"
+        "## Git Status --short\n\n"
+        f"```text\n{status}\n```\n\n"
+        "## Git Diff Summary\n\n"
+        f"```text\n{diff_summary}\n```\n\n"
+        "## Gemini Review Decision\n\n"
+        f"```json\n{decision_json}\n```\n\n"
+        "## Reason Escalation Was Triggered\n\n"
+        f"{reasons}\n\n"
+        "## Exact Claude/Opus Audit Prompt\n\n"
+        "This saved packet is the exact Claude/Opus audit prompt. Audit the "
+        "Codex diff against the original objective and Gemini review decision; "
+        "do not implement changes unless the user explicitly approves execution.\n\n"
+        "## Codex Output\n\n"
+        f"{codex_output.strip() or 'Codex final output was unavailable.'}\n\n"
+        "## Gemini Raw Review\n\n"
+        f"{gemini_output.strip()}\n\n"
+        f"{git_context.get('untracked_file_contents') or '## Untracked/New File Contents'}"
+        "\n\n"
+        "## Reviewed Git Diff\n\n"
+        f"```diff\n{diff}\n```"
+    )
+
+
+def prepare_policy_escalation(
+    project_name: str,
+    project_path: str,
+    objective: str,
+    route: dict,
+    decision: dict,
+    policy: EscalationPolicyDecision,
+    git_context: dict,
+    gemini_output: str,
+    codex_output: str,
+) -> dict:
+    """Create the Claude/Opus audit packet required by policy."""
+    qwen_decision = dict(route)
+    qwen_decision["agent"] = policy.audit_agent
+    qwen_decision["model"] = policy.audit_model
+    qwen_decision["reason"] = (
+        "Automatic escalation policy requested Claude/Opus audit after Gemini review."
+    )
+    upstream_notes = build_policy_escalation_upstream_notes(
+        objective=objective,
+        decision=decision,
+        policy=policy,
+        git_context=git_context,
+        gemini_output=gemini_output,
+        codex_output=codex_output,
+    )
+    return claude.prepare_escalation(
+        project_name=project_name,
+        project_path=project_path,
+        objective=objective,
+        qwen_decision=qwen_decision,
+        upstream_notes=upstream_notes,
+    )
+
+
 def build_codex_revision_prompt(
     project_name: str,
     project_path: str,
@@ -237,6 +531,8 @@ def handle_gemini_review_decision(
     route: dict,
     output: str,
     git_context: dict,
+    codex_output: str = "",
+    auto_launch_claude: bool = False,
 ) -> int:
     """Parse Gemini's decision and perform the v0.7 follow-up action."""
     try:
@@ -254,6 +550,47 @@ def handle_gemini_review_decision(
         f"Route {task_id}: Gemini review decision={decision['decision']} "
         f"risk={decision['risk_level']}."
     )
+
+    policy = evaluate_codex_escalation_policy(
+        decision=decision,
+        git_context=git_context,
+        codex_output=codex_output,
+    )
+    print_escalation_policy_decision(policy)
+    if policy.required:
+        escalation = prepare_policy_escalation(
+            project_name=project_name,
+            project_path=project_path,
+            objective=objective,
+            route=route,
+            decision=decision,
+            policy=policy,
+            git_context=git_context,
+            gemini_output=output,
+            codex_output=codex_output,
+        )
+        prompt_path = escalation["prompt_path"]
+        try:
+            display_prompt_path = prompt_path.relative_to(state.ROOT_DIR)
+        except ValueError:
+            display_prompt_path = prompt_path
+        print("\nClaude/Opus audit packet prepared by policy.")
+        print(f"Saved audit packet: {display_prompt_path}")
+        print(f"Run manually: {escalation['launch_command']}")
+        if auto_launch_claude:
+            print(
+                "Auto-launch Claude flag was set, but Claude execution automation "
+                "is not implemented; packet preparation remains the safe default."
+            )
+        state.append_agent_log(
+            f"Route {task_id}: automatic escalation required; Claude/Opus audit "
+            f"packet saved to _ai_state/runs/{prompt_path.name}. Reasons: "
+            f"{' | '.join(policy.reasons)}"
+        )
+    else:
+        state.append_agent_log(
+            f"Route {task_id}: automatic escalation not required after Gemini review."
+        )
 
     if decision["decision"] == "accept":
         print("\nReview accepted. Ready for human visual check and commit.")
@@ -292,36 +629,7 @@ def handle_gemini_review_decision(
         return 0
 
     if decision["decision"] == "escalate":
-        upstream_notes = (
-            "Gemini requested escalation after reviewing the Codex diff.\n\n"
-            "## Gemini Structured Decision\n\n"
-            f"```json\n{json.dumps(decision, indent=2, sort_keys=True)}\n```\n\n"
-            "## Gemini Raw Review\n\n"
-            f"{output.strip()}\n\n"
-            "## Reviewed Git Diff\n\n"
-            f"```diff\n{git_context.get('git_diff') or '(no diff)'}\n```"
-            "\n\n"
-            f"{git_context.get('untracked_file_contents') or '## Untracked/New File Contents'}"
-        )
-        escalation = claude.prepare_escalation(
-            project_name=project_name,
-            project_path=project_path,
-            objective=objective,
-            qwen_decision=route,
-            upstream_notes=upstream_notes,
-        )
-        prompt_path = escalation["prompt_path"]
-        try:
-            display_prompt_path = prompt_path.relative_to(state.ROOT_DIR)
-        except ValueError:
-            display_prompt_path = prompt_path
-        print("\nClaude escalation packet prepared (no automatic Claude execution).")
-        print(f"Saved Claude prompt: {display_prompt_path}")
-        print(f"Run manually: {escalation['launch_command']}")
-        state.append_agent_log(
-            f"Route {task_id}: Gemini requested escalation; Claude prompt saved to "
-            f"_ai_state/runs/{prompt_path.name}."
-        )
+        print("\nGemini requested escalation. Use the prepared audit packet above.")
         return 0
 
     if decision["decision"] == "reject":

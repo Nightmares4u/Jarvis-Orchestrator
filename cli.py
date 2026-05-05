@@ -16,6 +16,7 @@ from pathlib import Path
 
 from core import model_registry
 from core import review
+from core import shell
 from core import state
 from core.agents import claude, codex, gemini, qwen
 
@@ -262,6 +263,23 @@ def _create_parser() -> argparse.ArgumentParser:
         action="store_false",
         help="Skip the post-Codex Gemini review prompt.",
     )
+    route_parser.add_argument(
+        "--auto-launch-claude",
+        action="store_true",
+        help=(
+            "Future-safe escalation flag. Today Jarvis still prepares the "
+            "Claude/Opus packet and prints the manual command instead of launching."
+        ),
+    )
+
+    subparsers.add_parser(
+        "shell",
+        help=(
+            "Open the interactive Jarvis shell. Accepts natural-language "
+            "objectives, runs planner classification, and prepares planner "
+            "packets without calling paid APIs."
+        ),
+    )
 
     review_parser = subparsers.add_parser(
         "review", help="Ask Gemini to review the current uncommitted project diff."
@@ -279,6 +297,14 @@ def _create_parser() -> argparse.ArgumentParser:
         type=_positive_timeout,
         default=DEFAULT_REVIEW_TIMEOUT_SECONDS,
         help="Gemini API timeout in seconds. Defaults to 300.",
+    )
+    review_parser.add_argument(
+        "--auto-launch-claude",
+        action="store_true",
+        help=(
+            "Future-safe escalation flag. Today Jarvis still prepares the "
+            "Claude/Opus packet and prints the manual command instead of launching."
+        ),
     )
 
     return parser
@@ -405,6 +431,7 @@ def _maybe_review_codex_changes_with_gemini(
     timeout: int,
     review_after_codex: bool | None,
     gemini_model: str,
+    auto_launch_claude: bool = False,
 ) -> int:
     """Collect target diff and optionally ask Gemini to review Codex output."""
     git_context = state.collect_project_git_review_context(project_path)
@@ -476,6 +503,8 @@ def _maybe_review_codex_changes_with_gemini(
         route=route,
         output=output,
         git_context=git_context,
+        codex_output=codex_output,
+        auto_launch_claude=auto_launch_claude,
     )
 
 
@@ -484,6 +513,7 @@ def _review_current_diff(
     objective: str,
     model: str = gemini.DEFAULT_MODEL,
     timeout: int = DEFAULT_REVIEW_TIMEOUT_SECONDS,
+    auto_launch_claude: bool = False,
 ) -> int:
     """Review the current uncommitted project diff without launching Codex."""
     project = state.get_project(project_name)
@@ -569,6 +599,8 @@ def _review_current_diff(
         route=review_route,
         output=output,
         git_context=git_context,
+        codex_output="Standalone review command; no new Codex execution in this run.",
+        auto_launch_claude=auto_launch_claude,
     )
 
 
@@ -581,6 +613,7 @@ def _launch_codex_after_gemini(
     timeout: int,
     review_after_codex: bool | None,
     gemini_model: str,
+    auto_launch_claude: bool = False,
 ) -> int:
     """Ask for explicit approval, then hand Gemini output to Codex."""
     approval = input("\nLaunch Codex with Gemini output? y/N ").strip().lower()
@@ -622,6 +655,7 @@ def _launch_codex_after_gemini(
         timeout=timeout,
         review_after_codex=review_after_codex,
         gemini_model=gemini_model,
+        auto_launch_claude=auto_launch_claude,
     )
     if review_returncode != 0:
         return review_returncode
@@ -636,6 +670,7 @@ def _route_task(
     timeout: int = DEFAULT_GEMINI_TIMEOUT_SECONDS,
     review_after_codex: bool | None = None,
     model_override: str | None = None,
+    auto_launch_claude: bool = False,
 ) -> int:
     """Run the Qwen-first routing workflow."""
     prompt = qwen.build_routing_prompt(project_name, objective)
@@ -737,6 +772,7 @@ def _route_task(
             timeout,
             review_after_codex,
             gemini_model,
+            auto_launch_claude,
         )
 
     if route["agent"] == "claude":
@@ -804,6 +840,7 @@ def _route_task(
         timeout=timeout,
         review_after_codex=review_after_codex,
         gemini_model=gemini_model,
+        auto_launch_claude=auto_launch_claude,
     )
     if review_returncode != 0:
         return review_returncode
@@ -859,13 +896,17 @@ def main(argv: list[str] | None = None) -> int:
                 args.timeout,
                 args.review_after_codex,
                 args.model,
+                args.auto_launch_claude,
             )
+        elif args.command == "shell":
+            return shell.run_shell()
         elif args.command == "review":
             return _review_current_diff(
                 args.project_name,
                 args.objective,
                 args.model,
                 args.timeout,
+                args.auto_launch_claude,
             )
         else:
             parser.error(f"Unknown command: {args.command}")
