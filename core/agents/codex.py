@@ -43,6 +43,7 @@ def build_gemini_handoff_prompt(
         "You are Codex CLI acting as the controlled coding worker for Project Jarvis.\n"
         "The user approved passing Gemini's output to Codex for scoped execution.\n\n"
         f"{state.load_memory_context()}\n\n"
+        f"{state.load_project_memory_context(project_name)}\n\n"
         "## Target Project\n\n"
         f"- Project name: {project_name.strip()}\n"
         f"- Project path: {project_path.strip()}\n\n"

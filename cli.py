@@ -818,7 +818,9 @@ def _route_task(
     project = state.get_project(project_name)
     project_path = project.get("path", "").strip()
     direct_codex_packet = (
-        f"{state.load_memory_context()}\n\n## Qwen Task Packet\n\n"
+        f"{state.load_memory_context()}\n\n"
+        f"{state.load_project_memory_context(project_name)}\n\n"
+        "## Qwen Task Packet\n\n"
         f"{route['task_packet']}"
     )
 

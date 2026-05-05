@@ -80,6 +80,7 @@ def build_routing_prompt(project_name: str, objective: str) -> str:
         "do not mention EverNest unless the user explicitly asks for an EverNest "
         "comparison.\n\n"
         f"{sandbox_context}"
+        f"{state.load_project_memory_context(project_name)}\n\n"
         f"{state.load_memory_context()}\n\n"
         "## Allowed Agents\n\n"
         "- gemini: high-context audit or analysis only; no execution is implemented here.\n"

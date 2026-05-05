@@ -15,7 +15,7 @@ class ShellCommandParserTests(unittest.TestCase):
         self.assertIsNone(shell.parse_command("   \n"))
 
     def test_recognizes_keyword_commands(self) -> None:
-        for keyword in ("help", "status", "exit", "quit", "project"):
+        for keyword in ("help", "status", "exit", "quit", "project", "start"):
             with self.subTest(keyword=keyword):
                 command = shell.parse_command(keyword)
 
@@ -37,6 +37,13 @@ class ShellCommandParserTests(unittest.TestCase):
         assert command is not None
         self.assertEqual(command.name, "plan")
         self.assertEqual(command.argument, "refactor the routing layer")
+
+    def test_multiline_plan_marker_is_preserved_as_argument(self) -> None:
+        command = shell.parse_command("plan <<")
+
+        assert command is not None
+        self.assertEqual(command.name, "plan")
+        self.assertEqual(command.argument, "<<")
 
     def test_bare_text_becomes_objective(self) -> None:
         command = shell.parse_command("redesign the homepage")
@@ -71,6 +78,46 @@ class ShellRunTests(unittest.TestCase):
 
         self.assertIn("planner_needed: False", output)
         self.assertIn("python3 cli.py route", output)
+
+    def test_plan_accepts_pasted_multiline_objective(self) -> None:
+        output = self._run(
+            "plan <<\n"
+            "Fix typo in CTA copy\n"
+            "Keep the existing layout unchanged.\n"
+            ".\n"
+            "exit\n"
+        )
+
+        self.assertEqual(output.count("Planner decision:"), 1)
+        self.assertIn("planner_needed: False", output)
+        self.assertIn("Keep the existing layout unchanged.", output)
+
+    def test_route_accepts_pasted_multiline_objective(self) -> None:
+        output = self._run(
+            "use jarvis\n"
+            "route <<\n"
+            "Fix typo in CTA copy\n"
+            "Keep the existing layout unchanged.\n"
+            ".\n"
+            "exit\n"
+        )
+
+        self.assertIn("Active project: jarvis", output)
+        self.assertIn("python3 cli.py route jarvis", output)
+        self.assertIn("Keep the existing layout unchanged.", output)
+
+    def test_empty_plan_enters_typed_multiline_mode(self) -> None:
+        output = self._run(
+            "plan\n"
+            "Fix typo in CTA copy\n"
+            "Keep the existing layout unchanged.\n"
+            ".\n"
+            "exit\n"
+        )
+
+        self.assertEqual(output.count("Planner decision:"), 1)
+        self.assertIn("planner_needed: False", output)
+        self.assertIn("Keep the existing layout unchanged.", output)
 
     def test_eof_terminates_shell(self) -> None:
         output = self._run("")

@@ -462,3 +462,33 @@ Return:
 - tests run
 - risks
 - whether this is safe as v1.0-alpha.3.
+
+## jarvis-20260505190251
+Timestamp: 2026-05-05T19:02:51+05:00
+Project: jarvis
+Objective: Implement v1.0-alpha.4: project memory and HRM bootstrap foundation.
+
+Goal:
+Jarvis should support project-specific memory so we can start the HRM project urgently without relying on ChatGPT for repeated context.
+
+Requirements:
+1. Add a project memory structure under memory/projects/.
+2. Create HRM project memory files:
+   - memory/projects/hrm/HRM_CONTEXT.md
+   - memory/projects/hrm/ARCHITECTURE.md
+   - memory/projects/hrm/DECISIONS.md
+   - memory/projects/hrm/TASKS.md
+   - memory/projects/hrm/CURRENT_STATE.md
+3. Add simple project bootstrap behavior so a user can say start HRM project and Jarvis knows to use the HRM memory context.
+4. Keep this file-based and simple. Do not add LangGraph or Hermes yet.
+5. Document how Jarvis should read project memory before creating planner/execution packets.
+6. Add tests where practical.
+7. Do not call external APIs, install packages, commit, or push.
+8. Run the test suite.
+
+Also fix the discovered shell limitation:
+- The interactive shell currently treats pasted multi-line prompts as separate objectives.
+- Add support for a simple multiline mode or pasted-block handling so the user can submit a full multi-line objective as one task.
+- Keep it simple and backward compatible.
+
+Return files changed, tests run, risks, and whether this is safe as v1.0-alpha.4.

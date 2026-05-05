@@ -15,6 +15,16 @@ not rules — but they should bias agent behavior.
 - State writes, logging, packet generation, "what is the current
   state of X" → **Qwen**.
 
+## Project memory patterns
+
+- Project-specific memory lives under `memory/projects/<project>/`.
+- Before creating planner, routing, review, or execution packets, Jarvis should
+  load the selected project's memory with `state.load_project_memory_context`.
+- Global memory is background. Project memory is the active project source of
+  truth when the user selects or starts a project.
+- `start HRM project` should activate `hrm` and surface `memory/projects/hrm/`
+  before any planner or execution packet is prepared.
+
 ## Edit patterns
 
 - Static-web projects (sandbox-web): plain HTML/CSS/JS, no build step.

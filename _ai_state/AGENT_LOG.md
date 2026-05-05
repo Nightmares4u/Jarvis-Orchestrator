@@ -249,3 +249,25 @@
 - 2026-05-04T18:55:40+05:00 - Route jarvis-20260504184924: post-Codex Gemini review saved to _ai_state/runs/20260504-185540-gemini-review.md.
 
 - 2026-05-04T18:55:40+05:00 - Route jarvis-20260504184924: Gemini review decision=accept risk=low.
+
+- 2026-05-05T19:02:51+05:00 - Route jarvis-20260505190251 for jarvis: chose codex with model gpt-5.3-codex (fallback gemini / gemini-2.5-flash; low risk). Reason: The task involves creating project-specific memory files and implementing simple project bootstrap behavior, which requires controlled coding and verification.
+
+- 2026-05-05T19:06:33+05:00 - Codex implemented v1.0-alpha.4 HRM project memory/bootstrap foundation: added memory/projects/hrm files, project memory loading in planner/routing/execution packets, shell `start HRM project`, and passing unittest/py_compile verification.
+
+- 2026-05-05T19:07:51+05:00 - Route jarvis-20260505190251: Codex prompt prepared for launch.
+
+- 2026-05-05T19:08:23+05:00 - Route jarvis-20260505190251: post-Codex Gemini review saved to _ai_state/runs/20260505-190823-gemini-review.md.
+
+- 2026-05-05T19:08:23+05:00 - Route jarvis-20260505190251: Gemini review decision=revise risk=medium.
+
+- 2026-05-05T19:08:23+05:00 - Route jarvis-20260505190251: automatic escalation required; Claude/Opus audit packet saved to _ai_state/runs/20260505-190823-claude-prompt.md. Reasons: Gemini risk level is medium. | Gemini required changes touch core architecture. | Diff touches high-risk Jarvis file(s): cli.py, core/agents/claude.py, core/agents/codex.py, core/agents/qwen.py, core/state.py. | Diff changes routing, provider/API, shell, git, review, state, or safety behavior. | Changed file count is 15, above the 5-file threshold.
+
+- 2026-05-05T19:09:26+05:00 - Route jarvis-20260505190251: Codex revision prompt saved to _ai_state/runs/20260505-190926-codex-revision-prompt.md; awaiting manual launch.
+
+- 2026-05-05T19:12:23+05:00 - Codex revision implemented v1.0-alpha.4 shell multiline handling: `plan`/`route` now accept typed or pasted multiline objectives with `<<` or empty-command multiline mode, with shell tests and full unittest verification passing.
+
+- 2026-05-05T19:14:37+05:00 - Review for jarvis saved to _ai_state/runs/20260505-191437-gemini-review.md.
+
+- 2026-05-05T19:14:37+05:00 - Route review-jarvis-20260505191437: Gemini review decision=accept risk=low.
+
+- 2026-05-05T19:14:37+05:00 - Route review-jarvis-20260505191437: automatic escalation required; Claude/Opus audit packet saved to _ai_state/runs/20260505-191437-claude-prompt.md. Reasons: Diff touches high-risk Jarvis file(s): cli.py, core/agents/claude.py, core/agents/codex.py, core/agents/qwen.py, core/state.py. | Diff changes routing, provider/API, shell, git, review, state, or safety behavior. | Changed file count is 14, above the 5-file threshold.

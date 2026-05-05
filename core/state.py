@@ -11,6 +11,7 @@ import subprocess
 ROOT_DIR = Path(__file__).resolve().parents[1]
 STATE_DIR = ROOT_DIR / "_ai_state"
 MEMORY_DIR = ROOT_DIR / "memory"
+PROJECT_MEMORY_DIR = MEMORY_DIR / "projects"
 MEMORY_FILES = [
     "USER_PROFILE.md",
     "GLOBAL_PREFERENCES.md",
@@ -21,8 +22,16 @@ MEMORY_FILES = [
     "MODEL_ROUTING.md",
     "USER_NOTES.md",
 ]
+PROJECT_MEMORY_FILES = [
+    "{slug_upper}_CONTEXT.md",
+    "ARCHITECTURE.md",
+    "DECISIONS.md",
+    "TASKS.md",
+    "CURRENT_STATE.md",
+]
 USER_NOTES_PATH = MEMORY_DIR / "USER_NOTES.md"
 MAX_MEMORY_CONTEXT_CHARS = 20000
+MAX_PROJECT_MEMORY_CONTEXT_CHARS = 20000
 MAX_GEMINI_REVIEW_DIFF_CHARS = 60000
 MAX_GEMINI_REVIEW_UNTRACKED_CHARS = 40000
 
@@ -294,6 +303,90 @@ def load_memory_context(max_chars: int = MAX_MEMORY_CONTEXT_CHARS) -> str:
     if truncated:
         sections.append(
             "\n\n_Memory truncated because combined size exceeded the context cap._"
+        )
+
+    return "".join(sections)
+
+
+def _project_memory_slug(project_name: str, project: dict) -> str:
+    raw_name = str(project.get("name", "") or project_name).strip().lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", raw_name).strip("-")
+    return slug or "project"
+
+
+def _project_memory_file_order(slug: str) -> list[str]:
+    slug_upper = slug.upper().replace("-", "_")
+    preferred = [
+        filename.format(slug_upper=slug_upper) for filename in PROJECT_MEMORY_FILES
+    ]
+    return preferred
+
+
+def load_project_memory_context(
+    project_name: str,
+    max_chars: int = MAX_PROJECT_MEMORY_CONTEXT_CHARS,
+) -> str:
+    """Load bounded project-specific memory from memory/projects/<project>/."""
+    project = get_project(project_name)
+    slug = _project_memory_slug(project_name, project)
+    project_memory_dir = PROJECT_MEMORY_DIR / slug
+
+    if not project_memory_dir.is_dir():
+        return (
+            "## Project Memory\n\n"
+            f"No project memory directory present at memory/projects/{slug}."
+        )
+
+    preferred = _project_memory_file_order(slug)
+    preferred_set = set(preferred)
+    extra_files = sorted(
+        path.name
+        for path in project_memory_dir.glob("*.md")
+        if path.name not in preferred_set
+    )
+    ordered_files = preferred + extra_files
+
+    sections: list[str] = [f"## Project Memory: {project.get('name', project_name)}"]
+    used_chars = len(sections[0]) + 2
+    found_any = False
+    truncated = False
+
+    for filename in ordered_files:
+        path = project_memory_dir / filename
+        content = _load_optional_text(path)
+        if content is None:
+            continue
+        body = content.strip()
+        if not body:
+            continue
+
+        found_any = True
+        header = f"\n\n### memory/projects/{slug}/{filename}\n\n"
+        remaining = max_chars - used_chars - len(header)
+        if remaining <= 0:
+            truncated = True
+            break
+
+        if len(body) > remaining:
+            body = body[:remaining].rstrip()
+            truncated = True
+
+        section = f"{header}{body}"
+        sections.append(section)
+        used_chars += len(section)
+
+        if truncated:
+            break
+
+    if not found_any:
+        return (
+            f"## Project Memory: {project.get('name', project_name)}\n\n"
+            f"No readable project memory files found in memory/projects/{slug}."
+        )
+
+    if truncated:
+        sections.append(
+            "\n\n_Project memory truncated because combined size exceeded the context cap._"
         )
 
     return "".join(sections)
@@ -923,6 +1016,7 @@ def build_agent_execution_context(
         "## Global Jarvis Constitution\n\n"
         f"{load_text(str(CONSTITUTION_PATH)).strip()}\n\n"
         f"{load_memory_context()}\n\n"
+        f"{load_project_memory_context(project_name)}\n\n"
         "## Project Registry Entry\n\n"
         f"{format_project(project)}\n\n"
         "## Original User Objective\n\n"
@@ -950,6 +1044,7 @@ def build_context_packet(project_name: str, objective: str) -> str:
         "# Jarvis Context Packet\n\n"
         "## Global Jarvis Context\n\n"
         f"{load_global_context()}\n\n"
+        f"{load_project_memory_context(project_name)}\n\n"
         "## Project Registry Entry\n\n"
         f"{format_project(project)}\n\n"
         "## Objective\n\n"

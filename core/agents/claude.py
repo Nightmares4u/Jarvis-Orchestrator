@@ -74,6 +74,7 @@ def build_escalation_prompt(
         "worker for Project Jarvis. Qwen has routed this task to you because it is\n"
         "considered complex, ambiguous, or previously failed for a lower-tier worker.\n\n"
         f"{state.load_memory_context()}\n\n"
+        f"{state.load_project_memory_context(project_name)}\n\n"
         "## Target Project\n\n"
         f"- Project name: {project_name.strip()}\n"
         f"- Project path: {project_path.strip() or 'Not provided.'}\n\n"

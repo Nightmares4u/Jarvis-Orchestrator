@@ -27,9 +27,13 @@ HELP_TEXT = (
     "  help                 Show this help.\n"
     "  status               Print _ai_state/CURRENT_STATE.md.\n"
     "  use <project>        Set the active project for this session.\n"
+    "  start <project> project\n"
+    "                       Bootstrap a project session and show its memory.\n"
     "  project              Show the active project.\n"
     "  route <objective>    Show the equivalent `python3 cli.py route` command.\n"
     "  plan <objective>     Run planner classification and prepare a packet.\n"
+    "  plan <<              Enter/paste a multi-line objective; end with '.'.\n"
+    "  route <<             Enter/paste a multi-line objective; end with '.'.\n"
     "  <bare objective>     Same as 'plan <objective>'.\n"
     "  exit | quit          Leave the shell.\n"
 )
@@ -43,7 +47,19 @@ class ParsedCommand:
     argument: str = ""
 
 
-SHELL_KEYWORDS = {"help", "status", "exit", "quit", "use", "project", "route", "plan"}
+SHELL_KEYWORDS = {
+    "help",
+    "status",
+    "exit",
+    "quit",
+    "use",
+    "start",
+    "project",
+    "route",
+    "plan",
+}
+DEFAULT_MULTILINE_MARKER = "."
+FALLBACK_MULTILINE_MARKERS = {"EOF", "END"}
 
 
 def parse_command(line: str) -> ParsedCommand | None:
@@ -142,6 +158,52 @@ def _handle_route(
     )
 
 
+def _project_name_from_start_argument(argument: str) -> str:
+    normalized = argument.strip()
+    normalized = normalized.removeprefix("the ").strip()
+    if normalized.lower().endswith(" project"):
+        normalized = normalized[:-len(" project")].strip()
+    return normalized
+
+
+def _multiline_marker(argument: str) -> str | None:
+    stripped = argument.strip()
+    if stripped == "":
+        return DEFAULT_MULTILINE_MARKER
+    if not stripped.startswith("<<"):
+        return None
+    marker = stripped[2:].strip()
+    return marker or DEFAULT_MULTILINE_MARKER
+
+
+def _read_multiline_argument(
+    *,
+    command_name: str,
+    marker: str,
+    stdin: IO[str],
+    stdout: IO[str],
+) -> str:
+    _print(
+        stdout,
+        f"Enter {command_name} objective. Finish with a line containing only "
+        f"{marker!r}.",
+    )
+    lines: list[str] = []
+    terminators = {marker, *FALLBACK_MULTILINE_MARKERS}
+
+    while True:
+        print("... ", end="", file=stdout, flush=True)
+        line = stdin.readline()
+        if not line:
+            break
+        value = line.rstrip("\n").rstrip("\r")
+        if value.strip() in terminators:
+            break
+        lines.append(value)
+
+    return "\n".join(lines).strip()
+
+
 def run_shell(
     *,
     stdin: IO[str] | None = None,
@@ -184,27 +246,56 @@ def run_shell(
             except (FileNotFoundError, OSError) as exc:
                 _print(stdout, f"Error reading state: {exc}")
             continue
-        if command.name == "use":
-            project_name = command.argument.strip()
+        if command.name in {"use", "start"}:
+            project_name = (
+                _project_name_from_start_argument(command.argument)
+                if command.name == "start"
+                else command.argument.strip()
+            )
             if not project_name:
-                _print(stdout, "Error: use requires a project name.")
+                _print(stdout, f"Error: {command.name} requires a project name.")
                 continue
-            active_project = project_name
+            try:
+                project = state.get_project(project_name)
+            except KeyError as exc:
+                _print(stdout, f"Error: {exc}")
+                continue
+            active_project = str(project.get("name", project_name)).strip()
             _print(stdout, f"Active project: {active_project}")
+            if command.name == "start":
+                _print(stdout, state.load_project_memory_context(active_project))
             continue
         if command.name == "project":
             _print(stdout, f"Active project: {active_project or '(none)'}")
             continue
         if command.name == "route":
+            objective = command.argument
+            marker = _multiline_marker(objective)
+            if marker is not None:
+                objective = _read_multiline_argument(
+                    command_name="route",
+                    marker=marker,
+                    stdin=stdin,
+                    stdout=stdout,
+                )
             _handle_route(
-                command.argument,
+                objective,
                 project_name=active_project,
                 stdout=stdout,
             )
             continue
         if command.name == "plan":
+            objective = command.argument
+            marker = _multiline_marker(objective)
+            if marker is not None:
+                objective = _read_multiline_argument(
+                    command_name="plan",
+                    marker=marker,
+                    stdin=stdin,
+                    stdout=stdout,
+                )
             _handle_plan(
-                command.argument,
+                objective,
                 project_name=active_project,
                 stdout=stdout,
             )

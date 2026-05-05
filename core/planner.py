@@ -354,6 +354,11 @@ def build_packet(
     constraints = "\n".join(f"- {item}" for item in PACKET_CONSTRAINTS)
     repo_block = repo_status.strip() or "(no repo status captured)"
     project_block = project_context.strip() or "(no project context captured)"
+    project_memory_block = (
+        state.load_project_memory_context(project_name)
+        if project_name.strip()
+        else "## Project Memory\n\nNo project was specified for project memory loading."
+    )
 
     recommended_prompt = (
         f"You are acting as a senior frontier planner ({decision.planner_family} "
@@ -377,6 +382,7 @@ def build_packet(
         f"## User Objective\n\n{objective.strip()}\n\n"
         f"## Decision Reason\n\n{decision.reason}\n\n"
         f"## Repo Status Summary\n\n{repo_block}\n\n"
+        f"{project_memory_block}\n\n"
         f"## Project Context\n\n{project_block}\n\n"
         f"## Recommended Planner Prompt\n\n{recommended_prompt}\n"
         f"## Expected Output Format\n\n{PACKET_OUTPUT_FORMAT}\n"
@@ -403,6 +409,7 @@ REQUIRED_PACKET_SECTIONS = (
     "## User Objective",
     "## Decision Reason",
     "## Repo Status Summary",
+    "## Project Memory",
     "## Project Context",
     "## Recommended Planner Prompt",
     "## Expected Output Format",
