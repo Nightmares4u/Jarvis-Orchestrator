@@ -398,8 +398,8 @@ def _create_parser() -> argparse.ArgumentParser:
     review_parser.add_argument(
         "--model",
         type=_gemini_model_argument,
-        default=gemini.DEFAULT_MODEL,
-        help="Gemini model for review. Defaults to gemini-2.5-flash.",
+        default=None,
+        help="Gemini model for review. Defaults to dynamic policy.",
     )
     review_parser.add_argument(
         "--timeout",
@@ -770,10 +770,50 @@ def _maybe_review_codex_changes_with_gemini(
     )
 
 
+
+def _resolve_review_model(git_context: dict, requested_model: str | None) -> str:
+    if requested_model:
+        return requested_model
+    
+    from core import review, model_registry
+    changed_files = review.changed_files_from_git_context(git_context)
+    
+    high_risk_triggers = {
+        "cli.py",
+        "core/agents/qwen.py",
+        "core/agents/gemini.py",
+        "core/agents/codex.py",
+        "core/agents/claude.py",
+        "core/planner.py",
+        "core/model_registry.py",
+        "core/review.py",
+        "core/state.py",
+        "core/shell.py",
+        "core/local_intents.py",
+        "core/lane_session.py",
+        "core/charter.py"
+    }
+    
+    is_high_risk = any(f in high_risk_triggers for f in changed_files)
+    is_docs_only = bool(changed_files) and all(f.endswith(".md") or f.endswith(".txt") for f in changed_files)
+    
+    if is_high_risk:
+        if model_registry.is_executable_model_for_agent("gemini", "gemini-3.1-pro-preview"):
+            return "gemini-3.1-pro-preview"
+        return "gemini-3.1-pro"
+    
+    if is_docs_only:
+        for candidate in ("gemini-3.0-flash", "gemini-3.1-flash", "gemini-3-flash"):
+            if model_registry.is_executable_model_for_agent("gemini", candidate):
+                return candidate
+        return "gemini-2.5-flash"
+    
+    return "gemini-3.1-pro"
+
 def _review_current_diff(
     project_name: str,
     objective: str,
-    model: str = gemini.DEFAULT_MODEL,
+    model: str | None = None,
     timeout: int = DEFAULT_REVIEW_TIMEOUT_SECONDS,
     auto_launch_claude: bool = False,
 ) -> int:
@@ -806,9 +846,10 @@ def _review_current_diff(
         )
         return 0
 
+    resolved_model = _resolve_review_model(git_context, model)
     review_route = {
         "agent": "gemini",
-        "model": model,
+        "model": resolved_model,
         "fallback_agent": "codex",
         "fallback_model": model_registry.default_model_for_agent("codex"),
         "risk_level": "medium",
@@ -826,9 +867,9 @@ def _review_current_diff(
 
     try:
         print("Calling Gemini API for current diff review...")
-        print(f"Model: {model}")
+        print(f"Model: {resolved_model}")
         print(f"Timeout seconds: {timeout}")
-        output = gemini.run_gemini(review_prompt, model=model, timeout=timeout)
+        output = gemini.run_gemini(review_prompt, model=resolved_model, timeout=timeout)
     except gemini.GeminiTimeoutError as exc:
         print(f"Gemini API timed out after {timeout} seconds.", file=sys.stderr)
         state.append_agent_log(

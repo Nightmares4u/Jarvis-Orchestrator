@@ -366,8 +366,10 @@ def print_escalation_policy_decision(policy: EscalationPolicyDecision) -> None:
     print(f"- Audit target: {policy.audit_agent} / {policy.audit_model}")
     print("- Changed files:")
     if policy.changed_files:
-        for path in policy.changed_files:
+        for path in policy.changed_files[:10]:
             print(f"  - {path}")
+        if len(policy.changed_files) > 10:
+            print(f"  - [... {len(policy.changed_files) - 10} more files]")
     else:
         print("  - (none)")
     print("- Escalation reasons:")
