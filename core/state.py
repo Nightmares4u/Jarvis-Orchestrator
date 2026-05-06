@@ -531,6 +531,10 @@ def _empty_git_review_context(project_path: str, error: str) -> dict:
         "git_status_short": "",
         "git_diff_stat": "",
         "git_diff": "",
+        "unstaged_git_diff_stat": "",
+        "unstaged_git_diff": "",
+        "staged_git_diff_stat": "",
+        "staged_git_diff": "",
         "diff_truncated": False,
         "original_diff_chars": 0,
         "untracked_file_contents": "## Untracked/New File Contents\n\n(none)",
@@ -539,24 +543,46 @@ def _empty_git_review_context(project_path: str, error: str) -> dict:
     }
 
 
-def _is_allowed_review_untracked_file(path: Path) -> bool:
+def _is_excluded_review_secret_path(path: Path) -> bool:
     lowered_name = path.name.lower()
     lowered_parts = [part.lower() for part in path.parts]
     if lowered_name == ".env" or lowered_name.startswith(".env."):
-        return False
+        return True
     if lowered_name in EXCLUDED_REVIEW_UNTRACKED_NAMES:
-        return False
+        return True
     if lowered_name.startswith("secrets."):
-        return False
+        return True
     if lowered_name.endswith((".pem", ".key")):
-        return False
+        return True
     if any("secret" in part or "credentials" in part for part in lowered_parts):
-        return False
-    if path.suffix.lower() not in ALLOWED_REVIEW_UNTRACKED_EXTENSIONS:
+        return True
+    return False
+
+
+def _is_allowed_review_file(path: Path) -> bool:
+    if _is_excluded_review_secret_path(path):
         return False
     if any(part in EXCLUDED_REVIEW_UNTRACKED_PARTS for part in path.parts):
         return False
     return True
+
+
+def _is_allowed_review_untracked_file(path: Path) -> bool:
+    return (
+        _is_allowed_review_file(path)
+        and path.suffix.lower() in ALLOWED_REVIEW_UNTRACKED_EXTENSIONS
+    )
+
+
+def _status_relative_path(line: str) -> str:
+    raw_relative_path = line[3:].strip()
+    if not raw_relative_path:
+        return ""
+    if raw_relative_path.startswith('"') and raw_relative_path.endswith('"'):
+        raw_relative_path = raw_relative_path[1:-1]
+    if " -> " in raw_relative_path:
+        raw_relative_path = raw_relative_path.rsplit(" -> ", 1)[1].strip()
+    return raw_relative_path
 
 
 def _iter_untracked_review_files(project_path: Path, status_output: str):
@@ -564,11 +590,9 @@ def _iter_untracked_review_files(project_path: Path, status_output: str):
         if not line.startswith("?? "):
             continue
 
-        raw_relative_path = line[3:].strip()
+        raw_relative_path = _status_relative_path(line)
         if not raw_relative_path:
             continue
-        if raw_relative_path.startswith('"') and raw_relative_path.endswith('"'):
-            raw_relative_path = raw_relative_path[1:-1]
 
         candidate = project_path / raw_relative_path
         if candidate.is_dir():
@@ -651,6 +675,76 @@ def _load_untracked_file_contents(
     }
 
 
+def _status_review_diff_paths(status_output: str, staged: bool) -> list[str]:
+    paths: list[str] = []
+    seen_paths: set[str] = set()
+
+    for line in status_output.splitlines():
+        if len(line) < 3 or line.startswith("?? "):
+            continue
+
+        index_status = line[0]
+        worktree_status = line[1]
+        if staged:
+            if index_status == " ":
+                continue
+        elif worktree_status == " ":
+            continue
+
+        relative_path = _status_relative_path(line)
+        if not relative_path or not _is_allowed_review_file(Path(relative_path)):
+            continue
+        if relative_path in seen_paths:
+            continue
+        seen_paths.add(relative_path)
+        paths.append(relative_path)
+
+    return paths
+
+
+def _collect_git_diff(
+    project_path: Path,
+    status_output: str,
+    staged: bool,
+) -> tuple[str, str]:
+    paths = _status_review_diff_paths(status_output, staged=staged)
+    if not paths:
+        return "", ""
+
+    diff_command = ["git", "diff"]
+    stat_command = ["git", "diff", "--stat"]
+    if staged:
+        diff_command.append("--cached")
+        stat_command.append("--cached")
+    diff_command.extend(["--", *paths])
+    stat_command.extend(["--", *paths])
+
+    stat_ok, stat_output = _run_project_git_command(project_path, stat_command)
+    diff_ok, diff_output = _run_project_git_command(project_path, diff_command)
+
+    rendered_stat = stat_output if stat_ok else f"ERROR: {stat_output}"
+    rendered_diff = diff_output if diff_ok else f"ERROR: {diff_output}"
+    return rendered_stat, rendered_diff
+
+
+def _format_labeled_diff(unstaged_diff: str, staged_diff: str) -> str:
+    return (
+        "## Unstaged Git Diff\n\n"
+        f"```diff\n{unstaged_diff or '(no unstaged diff)'}\n```\n\n"
+        "## Staged Git Diff\n\n"
+        f"```diff\n{staged_diff or '(no staged diff)'}\n```"
+    )
+
+
+def _format_labeled_diff_stat(unstaged_stat: str, staged_stat: str) -> str:
+    return (
+        "## Unstaged Git Diff --stat\n\n"
+        f"{unstaged_stat or '(no unstaged diff)'}\n\n"
+        "## Staged Git Diff --stat\n\n"
+        f"{staged_stat or '(no staged diff)'}"
+    )
+
+
 def collect_project_git_review_context(
     project_path: str,
     max_diff_chars: int = MAX_GEMINI_REVIEW_DIFF_CHARS,
@@ -676,6 +770,10 @@ def collect_project_git_review_context(
         "git_status_short": "",
         "git_diff_stat": "",
         "git_diff": "",
+        "unstaged_git_diff_stat": "",
+        "unstaged_git_diff": "",
+        "staged_git_diff_stat": "",
+        "staged_git_diff": "",
         "diff_truncated": False,
         "original_diff_chars": 0,
         "untracked_file_contents": "## Untracked/New File Contents\n\n(none)",
@@ -710,16 +808,22 @@ def collect_project_git_review_context(
             _load_untracked_file_contents(path, status_output, max_untracked_chars)
         )
 
-    stat_ok, stat_output = _run_project_git_command(
-        path, ["git", "diff", "--stat", "--", "."]
-    )
-    context["git_diff_stat"] = stat_output if stat_ok else f"ERROR: {stat_output}"
-
-    diff_ok, diff_output = _run_project_git_command(path, ["git", "diff", "--", "."])
-    if not diff_ok:
-        context["git_diff"] = f"ERROR: {diff_output}"
+    if not status_ok:
+        context["git_diff_stat"] = f"ERROR: {status_output}"
+        context["git_diff"] = f"ERROR: {status_output}"
         return context
 
+    unstaged_stat, unstaged_diff = _collect_git_diff(
+        path, status_output, staged=False
+    )
+    staged_stat, staged_diff = _collect_git_diff(path, status_output, staged=True)
+    context["unstaged_git_diff_stat"] = unstaged_stat
+    context["unstaged_git_diff"] = unstaged_diff
+    context["staged_git_diff_stat"] = staged_stat
+    context["staged_git_diff"] = staged_diff
+    context["git_diff_stat"] = _format_labeled_diff_stat(unstaged_stat, staged_stat)
+
+    diff_output = _format_labeled_diff(unstaged_diff, staged_diff)
     context["original_diff_chars"] = len(diff_output)
     if len(diff_output) > max_diff_chars:
         context["git_diff"] = (
