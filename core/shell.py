@@ -13,6 +13,7 @@ import sys
 from dataclasses import dataclass
 from typing import IO
 
+from core import local_intents
 from core import planner
 from core import state
 from core import usage
@@ -365,6 +366,11 @@ def run_shell(
 
         command = parse_command(line)
         if command is None:
+            continue
+
+        intent = local_intents.parse_local_intent(line)
+        if intent is not None:
+            _handle_charter(intent.to_shell_argument(), stdout=stdout)
             continue
 
         if command.name in {"exit", "quit"}:

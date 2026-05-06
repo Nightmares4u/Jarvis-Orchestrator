@@ -17,6 +17,7 @@ from pathlib import Path
 from core import charter
 from core import lane_session
 from core import lanes
+from core import local_intents
 from core import model_registry
 from core import planner
 from core import review
@@ -419,7 +420,7 @@ def _create_parser() -> argparse.ArgumentParser:
 
 
 def _normalize_argv(argv: list[str] | None) -> list[str]:
-    """Map natural CLI input to the existing route command."""
+    """Map natural CLI input to local commands or the existing route command."""
 
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
@@ -432,6 +433,9 @@ def _normalize_argv(argv: list[str] | None) -> list[str]:
     objective = " ".join(args).strip()
     if not objective:
         return ["shell"]
+    intent = local_intents.parse_local_intent(objective)
+    if intent is not None:
+        return intent.to_argv()
     return ["route", NATURAL_ONE_SHOT_PROJECT, objective]
 
 

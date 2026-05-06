@@ -200,10 +200,20 @@ class JarvisWrapperTests(unittest.TestCase):
 
         self.assertEqual(argv[-1], "shell")
 
-    def test_quoted_objective_routes_as_one_shot(self) -> None:
+    def test_quoted_objective_delegates_to_cli_normalization(self) -> None:
         argv = self._run_wrapper_with_fake_python("Fix CTA copy")
 
-        self.assertEqual(argv[-3:], ["route", "jarvis", "Fix CTA copy"])
+        self.assertEqual(argv[-1], "Fix CTA copy")
+
+    def test_natural_local_prompt_delegates_to_cli_normalization(self) -> None:
+        argv = self._run_wrapper_with_fake_python("start planning project HRM")
+
+        self.assertEqual(argv[-1], "start planning project HRM")
+
+    def test_charter_command_is_forwarded(self) -> None:
+        argv = self._run_wrapper_with_fake_python("charter", "status", "HRM")
+
+        self.assertEqual(argv[-3:], ["charter", "status", "HRM"])
 
     def test_lanes_command_is_forwarded(self) -> None:
         argv = self._run_wrapper_with_fake_python(

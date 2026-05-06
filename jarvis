@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Jarvis natural launcher.
-# No args opens the shell. Known CLI commands are forwarded. Any other args are
-# treated as a natural one-shot objective for the Jarvis project.
+# No args opens the shell. All other args are delegated to cli.py so explicit
+# commands and natural one-shot objectives share one normalization path.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -9,11 +9,4 @@ if [[ $# -eq 0 ]]; then
   exec python3 "${SCRIPT_DIR}/cli.py" shell
 fi
 
-case "$1" in
-  status|projects|projects-detail|doctor|memory|usage|remember|context|task|packet|lanes|route|shell|review)
-    exec python3 "${SCRIPT_DIR}/cli.py" "$@"
-    ;;
-  *)
-    exec python3 "${SCRIPT_DIR}/cli.py" route jarvis "$*"
-    ;;
-esac
+exec python3 "${SCRIPT_DIR}/cli.py" "$@"
