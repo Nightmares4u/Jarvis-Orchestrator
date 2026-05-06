@@ -39,6 +39,13 @@ HELP_TEXT = (
     "  plan <objective>     Run planner classification and prepare a packet.\n"
     "  lanes plan <objective>\n"
     "                       Show the equivalent lane packet planning command.\n"
+    "  lanes show [session]  Show lane sessions through the CLI.\n"
+    "  lanes status <session>\n"
+    "                       Show lane session status through the CLI.\n"
+    "  lanes run <agent> <session>\n"
+    "                       Prepare a manual lane handoff through the CLI.\n"
+    "  charter <command> <project>\n"
+    "                       Manage project charter files through the CLI.\n"
     "  plan <<              Enter/paste a multi-line objective; end with '.'.\n"
     "  route <<             Enter/paste a multi-line objective; end with '.'.\n"
     "  <bare objective>     Same as 'plan <objective>'.\n"
@@ -66,6 +73,7 @@ SHELL_KEYWORDS = {
     "plan",
     "lanes",
     "usage",
+    "charter",
 }
 DEFAULT_MULTILINE_MARKER = "."
 FALLBACK_MULTILINE_MARKERS = {"EOF", "END"}
@@ -103,6 +111,14 @@ def _format_lanes_command(project: str, objective: str) -> str:
         f"python3 cli.py lanes plan {shlex.quote(project_token)} "
         f"{shlex.quote(objective)}"
     )
+
+
+def _format_lanes_passthrough(parts: list[str]) -> str:
+    return "python3 cli.py lanes " + " ".join(shlex.quote(part) for part in parts)
+
+
+def _format_charter_command(parts: list[str]) -> str:
+    return "python3 cli.py charter " + " ".join(shlex.quote(part) for part in parts)
 
 
 def _handle_plan(
@@ -239,6 +255,42 @@ def _handle_lanes_plan(
     )
 
 
+def _handle_lanes_passthrough(argument: str, *, stdout: IO[str]) -> None:
+    parts = shlex.split(argument)
+    if not parts:
+        _print(stdout, "Error: lanes expects a subcommand.")
+        return
+    if parts[0].lower() == "plan":
+        _print(stdout, "Error: lanes plan requires an objective.")
+        return
+    if parts[0].lower() == "show" and len(parts) in {1, 2}:
+        _print(stdout, "Run this command to inspect lane sessions:\n  " + _format_lanes_passthrough(parts))
+        return
+    if parts[0].lower() == "status" and len(parts) == 2:
+        _print(stdout, "Run this command to inspect the lane session:\n  " + _format_lanes_passthrough(parts))
+        return
+    if parts[0].lower() == "run" and len(parts) == 3:
+        _print(stdout, "Run this command to prepare the manual lane handoff:\n  " + _format_lanes_passthrough(parts))
+        return
+    _print(stdout, "Error: lanes expects `plan`, `show`, `status`, or `run`.")
+
+
+def _handle_charter(argument: str, *, stdout: IO[str]) -> None:
+    parts = shlex.split(argument)
+    allowed = {"init", "status", "review", "approve", "start"}
+    if len(parts) != 2 or parts[0].lower() not in allowed:
+        _print(
+            stdout,
+            "Error: charter expects `init|status|review|approve|start <project>`.",
+        )
+        return
+    _print(
+        stdout,
+        "Run this command to manage the project charter:\n  "
+        + _format_charter_command(parts),
+    )
+
+
 def _project_name_from_start_argument(argument: str) -> str:
     normalized = argument.strip()
     normalized = normalized.removeprefix("the ").strip()
@@ -371,7 +423,7 @@ def run_shell(
         if command.name == "lanes":
             parts = shlex.split(command.argument)
             if not parts or parts[0].lower() != "plan":
-                _print(stdout, "Error: lanes expects `lanes plan <objective>`.")
+                _handle_lanes_passthrough(command.argument, stdout=stdout)
                 continue
             objective = " ".join(parts[1:]).strip()
             _handle_lanes_plan(
@@ -379,6 +431,9 @@ def run_shell(
                 project_name=active_project,
                 stdout=stdout,
             )
+            continue
+        if command.name == "charter":
+            _handle_charter(command.argument, stdout=stdout)
             continue
         if command.name == "plan":
             objective = command.argument

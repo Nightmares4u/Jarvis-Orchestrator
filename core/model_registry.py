@@ -5,6 +5,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
+EXECUTABLE_KIND_CLI = "cli"
+EXECUTABLE_KIND_PACKET = "packet"
+EXECUTABLE_KIND_NONE = "none"
+VALID_EXECUTABLE_KINDS = (
+    EXECUTABLE_KIND_CLI,
+    EXECUTABLE_KIND_PACKET,
+    EXECUTABLE_KIND_NONE,
+)
+
+
 @dataclass(frozen=True)
 class ModelVariant:
     """A concrete registry target and its supported reasoning efforts."""
@@ -13,6 +23,7 @@ class ModelVariant:
     efforts: tuple[str, ...]
     note: str = ""
     executable: bool = True
+    executable_kind: str = EXECUTABLE_KIND_CLI
 
 
 @dataclass(frozen=True)
@@ -51,37 +62,43 @@ MODEL_REGISTRY = {
             "gpt-5.5": ModelVariant(
                 "gpt-5.5",
                 ("medium", "high", "xhigh"),
-                note="Registry-only GPT target; Codex execution is not implemented.",
+                note="Premium planner; produced as a manual Codex packet, not auto-launched.",
                 executable=False,
+                executable_kind=EXECUTABLE_KIND_PACKET,
             ),
             "gpt-5.4": ModelVariant(
                 "gpt-5.4",
                 ("medium", "high"),
-                note="Registry-only GPT target; Codex execution is not implemented.",
+                note="Premium planner packet; not auto-executable today.",
                 executable=False,
+                executable_kind=EXECUTABLE_KIND_PACKET,
             ),
             "gpt-5.3": ModelVariant(
                 "gpt-5.3",
                 ("medium", "high"),
-                note="Registry-only GPT target; Codex execution is not implemented.",
+                note="Registry-only GPT target; surfaced as a manual packet only.",
                 executable=False,
+                executable_kind=EXECUTABLE_KIND_PACKET,
             ),
             "gpt-5.3-codex": ModelVariant(
                 "gpt-5.3-codex",
                 ("medium", "high"),
                 note="Current Codex CLI default label.",
+                executable_kind=EXECUTABLE_KIND_CLI,
             ),
             CODEX_LOWER_TIER_PLACEHOLDERS[0]: ModelVariant(
                 CODEX_LOWER_TIER_PLACEHOLDERS[0],
                 ("low", "medium"),
                 note="Configurable placeholder for a future lower-cost Codex target.",
                 executable=False,
+                executable_kind=EXECUTABLE_KIND_NONE,
             ),
             CODEX_LOWER_TIER_PLACEHOLDERS[1]: ModelVariant(
                 CODEX_LOWER_TIER_PLACEHOLDERS[1],
                 ("low", "medium"),
                 note="Configurable placeholder for a second future lower-cost Codex target.",
                 executable=False,
+                executable_kind=EXECUTABLE_KIND_NONE,
             ),
         },
     ),
@@ -110,15 +127,22 @@ MODEL_REGISTRY = {
         default_effort="medium",
         variants={
             "claude-opus-4.7": ModelVariant(
-                "claude-opus-4.7", ("medium", "high", "xhigh", "max")
+                "claude-opus-4.7",
+                ("medium", "high", "xhigh", "max"),
+                note="Premium Opus planner/auditor; always emitted as a manual packet.",
+                executable_kind=EXECUTABLE_KIND_PACKET,
             ),
             "claude-sonnet": ModelVariant(
-                "claude-sonnet", ("medium", "high", "xhigh")
+                "claude-sonnet",
+                ("medium", "high", "xhigh"),
+                note="Sonnet escalation; produced as a manual Claude packet today.",
+                executable_kind=EXECUTABLE_KIND_PACKET,
             ),
             "claude-opus": ModelVariant(
                 "claude-opus",
                 ("medium", "high", "xhigh", "max"),
                 note="Backward-compatible Opus escalation label.",
+                executable_kind=EXECUTABLE_KIND_PACKET,
             ),
         },
     ),
@@ -130,7 +154,9 @@ MODEL_REGISTRY = {
             "hermes-agent": ModelVariant(
                 "hermes-agent",
                 ("medium",),
-                note="Future orchestrator placeholder.",
+                note="Future orchestrator placeholder; not invokable today.",
+                executable=False,
+                executable_kind=EXECUTABLE_KIND_NONE,
             ),
         },
     ),
@@ -213,3 +239,14 @@ def supported_efforts_for_model(agent: str, model: str) -> tuple[str, ...]:
 def is_supported_effort_for_model(agent: str, model: str, effort: str) -> bool:
     """Return whether an effort is valid for an agent/model pair."""
     return effort.strip().lower() in supported_efforts_for_model(agent, model)
+
+
+def executable_kind_for_model(agent: str, model: str) -> str:
+    """Return the executable kind for an agent/model pair ('cli', 'packet', 'none')."""
+    family = MODEL_REGISTRY.get(agent.strip().lower())
+    if not family:
+        return EXECUTABLE_KIND_NONE
+    variant = family.variants.get(model.strip())
+    if not variant:
+        return EXECUTABLE_KIND_NONE
+    return variant.executable_kind

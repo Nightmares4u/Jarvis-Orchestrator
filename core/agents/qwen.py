@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 
 from core import model_registry
+from core import planner
 from core import state
 from core import task_envelope
 
@@ -57,6 +58,7 @@ def build_routing_prompt(project_name: str, objective: str) -> str:
     """Build the complete visible routing prompt sent to Qwen."""
     project = state.get_project(project_name)
     envelope = task_envelope.build_task_envelope(project_name, objective)
+    impact_level = planner.classify_impact(objective)
     agent_guidance = "\n".join(
         f"- {name}: {guidance}" for name, guidance in state.AGENT_ROLE_GUIDANCE.items()
     )
@@ -122,6 +124,18 @@ def build_routing_prompt(project_name: str, objective: str) -> str:
         "the user is explicitly asking for a future routing packet or design note.\n"
         "- Always include fallback_agent and fallback_model. They describe the next "
         "manual fallback path and do not authorize execution.\n\n"
+        "## Impact Level\n\n"
+        f"- Jarvis pre-classified this objective as impact level: {impact_level}.\n"
+        "- L0 / L1 / M1 may use any allowed agent and any default model.\n"
+        "- M2 / M3 / H1: do not pick gemini-2.5-flash. Acceptable planners are "
+        "codex with gpt-5.5 high (manual packet), claude with claude-opus-4.7 "
+        "high (manual packet for frontend/product taste), or gemini with "
+        "gemini-3.1-pro high. Jarvis enforces this floor after routing; "
+        "picking a forbidden model will be coerced upward.\n"
+        "- H2 / H3: never pick gemini-2.5-flash, gemini-2.5-pro, "
+        "gpt-5.3-codex (planning), or claude-sonnet for the planner. "
+        "Acceptable planners are codex with gpt-5.5 xhigh (manual packet) or "
+        "claude with claude-opus-4.7 high/xhigh (manual packet).\n\n"
         "## Explicit Routing Rules\n\n"
         "- If the user explicitly asks to use a named supported agent, choose that "
         "agent unless the request violates the safety rules or the agent is not "

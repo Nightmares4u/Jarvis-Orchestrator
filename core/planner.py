@@ -711,6 +711,139 @@ def decide(
     )
 
 
+PREMIUM_FLOOR_LEVELS = ("M2", "M3", "H1", "H2", "H3")
+PREMIUM_FLOOR_FORBIDDEN_GEMINI = ("gemini-2.5-flash", "gemini-2.5-pro")
+PREMIUM_FLOOR_FORBIDDEN_CODEX = ("gpt-5.3-codex",)
+
+
+@dataclass(frozen=True)
+class PremiumFloorResult:
+    """Outcome of premium floor enforcement on a (agent, model, effort) triple."""
+
+    agent: str
+    model: str
+    effort: str
+    executable_kind: str
+    coerced: bool
+    reason: str
+    original_agent: str = ""
+    original_model: str = ""
+    original_effort: str = ""
+
+    def as_dict(self) -> dict:
+        return {
+            "agent": self.agent,
+            "model": self.model,
+            "effort": self.effort,
+            "executable_kind": self.executable_kind,
+            "coerced": self.coerced,
+            "reason": self.reason,
+            "original_agent": self.original_agent,
+            "original_model": self.original_model,
+            "original_effort": self.original_effort,
+        }
+
+
+def _floor_target(impact_level: str, domain_tags: tuple[str, ...]) -> tuple[str, str, str]:
+    """Pick the cheapest still-allowed (agent, model, effort) for a high-impact route."""
+
+    frontend_product = "frontend_ui_ux_product" in domain_tags
+    if impact_level == "M2":
+        return "codex", "gpt-5.5", EFFORT_HIGH
+    if impact_level in {"M3", "H1"}:
+        return "codex", "gpt-5.5", EFFORT_HIGH
+    if impact_level == "H2":
+        if frontend_product:
+            return "claude", "claude-opus-4.7", EFFORT_HIGH
+        return "codex", "gpt-5.5", EFFORT_XHIGH
+    if impact_level == "H3":
+        if frontend_product:
+            return "claude", "claude-opus-4.7", EFFORT_XHIGH
+        return "codex", "gpt-5.5", EFFORT_XHIGH
+    return "codex", "gpt-5.5", EFFORT_HIGH
+
+
+def _violates_floor(impact_level: str, agent: str, model: str) -> bool:
+    if impact_level not in PREMIUM_FLOOR_LEVELS:
+        return False
+    agent_norm = agent.strip().lower()
+    model_norm = model.strip()
+    if agent_norm == "gemini" and model_norm in PREMIUM_FLOOR_FORBIDDEN_GEMINI:
+        # gemini-2.5-pro is allowed at M2 but not at M3+
+        if impact_level == "M2" and model_norm == "gemini-2.5-pro":
+            return False
+        return True
+    if agent_norm == "codex" and model_norm in PREMIUM_FLOOR_FORBIDDEN_CODEX:
+        return True
+    if agent_norm == "qwen":
+        return True
+    if agent_norm == "claude" and model_norm == "claude-sonnet" and impact_level in {"H2", "H3"}:
+        return True
+    return False
+
+
+def enforce_premium_floor(
+    impact_level: str,
+    agent: str,
+    model: str,
+    effort: str = EFFORT_MEDIUM,
+    domain_tags: tuple[str, ...] = (),
+    *,
+    allow_flash: bool = False,
+) -> PremiumFloorResult:
+    """Coerce (agent, model, effort) up to a premium floor when impact demands it.
+
+    Returns the original triple unchanged for L0/L1/M1 or when the route already
+    satisfies the floor. For M2+ routes that picked Gemini Flash, plain
+    gpt-5.3-codex, or Qwen, this returns the cheapest still-allowed planner.
+    """
+
+    agent_norm = agent.strip().lower() or "qwen"
+    model_norm = model.strip() or model_registry.default_model_for_agent(agent_norm)
+    effort_norm = effort.strip().lower() or EFFORT_MEDIUM
+    kind = model_registry.executable_kind_for_model(agent_norm, model_norm)
+
+    if allow_flash or impact_level not in PREMIUM_FLOOR_LEVELS:
+        return PremiumFloorResult(
+            agent=agent_norm,
+            model=model_norm,
+            effort=effort_norm,
+            executable_kind=kind or model_registry.EXECUTABLE_KIND_CLI,
+            coerced=False,
+            reason="No premium floor enforcement applied.",
+        )
+
+    if not _violates_floor(impact_level, agent_norm, model_norm):
+        return PremiumFloorResult(
+            agent=agent_norm,
+            model=model_norm,
+            effort=effort_norm,
+            executable_kind=kind or model_registry.EXECUTABLE_KIND_CLI,
+            coerced=False,
+            reason=(
+                f"Route already satisfies the {impact_level} premium floor."
+            ),
+        )
+
+    target_agent, target_model, target_effort = _floor_target(impact_level, domain_tags)
+    target_kind = model_registry.executable_kind_for_model(target_agent, target_model)
+    return PremiumFloorResult(
+        agent=target_agent,
+        model=target_model,
+        effort=target_effort,
+        executable_kind=target_kind or model_registry.EXECUTABLE_KIND_PACKET,
+        coerced=True,
+        reason=(
+            f"Premium floor enforced for {impact_level}: "
+            f"{agent_norm}/{model_norm} {effort_norm} -> "
+            f"{target_agent}/{target_model} {target_effort}."
+        ),
+        original_agent=agent_norm,
+        original_model=model_norm,
+        original_effort=effort_norm,
+    )
+
+
 PACKET_CONSTRAINTS = (
     "Do not commit or push.",
     "Keep CLI behavior backward compatible.",

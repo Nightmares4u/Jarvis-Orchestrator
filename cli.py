@@ -14,8 +14,11 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
+from core import charter
+from core import lane_session
 from core import lanes
 from core import model_registry
+from core import planner
 from core import review
 from core import shell
 from core import state
@@ -38,6 +41,7 @@ CLI_COMMANDS = {
     "context",
     "task",
     "packet",
+    "charter",
     "lanes",
     "route",
     "shell",
@@ -259,6 +263,59 @@ def _create_parser() -> argparse.ArgumentParser:
     )
     lanes_plan_parser.add_argument("project_name", help="Project name from PROJECTS.md.")
     lanes_plan_parser.add_argument("objective", help="Written objective to decompose.")
+    lanes_show_parser = lanes_subparsers.add_parser(
+        "show",
+        help="Show lane sessions, or details for one session.",
+    )
+    lanes_show_parser.add_argument("session", nargs="?", help="Lane session id.")
+    lanes_status_parser = lanes_subparsers.add_parser(
+        "status",
+        help="Show compact status for one lane session.",
+    )
+    lanes_status_parser.add_argument("session", help="Lane session id.")
+    lanes_run_parser = lanes_subparsers.add_parser(
+        "run",
+        help="Mark the next lane for an agent as running and print its manual command hint.",
+    )
+    lanes_run_parser.add_argument(
+        "agent",
+        choices=("codex", "gemini", "claude"),
+        help="Agent lane to prepare.",
+    )
+    lanes_run_parser.add_argument("session", help="Lane session id.")
+
+    charter_parser = subparsers.add_parser(
+        "charter",
+        help="Create and manage local project charter files.",
+    )
+    charter_subparsers = charter_parser.add_subparsers(
+        dest="charter_command", required=True
+    )
+    charter_init_parser = charter_subparsers.add_parser(
+        "init",
+        help="Create missing charter files for a project.",
+    )
+    charter_init_parser.add_argument("project_name", help="Project name.")
+    charter_status_parser = charter_subparsers.add_parser(
+        "status",
+        help="Show charter status for a project.",
+    )
+    charter_status_parser.add_argument("project_name", help="Project name.")
+    charter_review_parser = charter_subparsers.add_parser(
+        "review",
+        help="Mark a project charter as under_review.",
+    )
+    charter_review_parser.add_argument("project_name", help="Project name.")
+    charter_approve_parser = charter_subparsers.add_parser(
+        "approve",
+        help="Mark a project charter as approved.",
+    )
+    charter_approve_parser.add_argument("project_name", help="Project name.")
+    charter_start_parser = charter_subparsers.add_parser(
+        "start",
+        help="Mark a project charter as implementation_started.",
+    )
+    charter_start_parser.add_argument("project_name", help="Project name.")
 
     route_parser = subparsers.add_parser(
         "route", help="Ask local Qwen to route an objective to the right agent."
@@ -312,6 +369,14 @@ def _create_parser() -> argparse.ArgumentParser:
         help=(
             "Future-safe escalation flag. Today Jarvis still prepares the "
             "Claude/Opus packet and prints the manual command instead of launching."
+        ),
+    )
+    route_parser.add_argument(
+        "--allow-flash",
+        action="store_true",
+        help=(
+            "Bypass the premium-model floor and accept Qwen's original choice "
+            "even on M2/M3/H1/H2/H3 objectives. Use sparingly."
         ),
     )
 
@@ -398,6 +463,139 @@ def _print_agent_dry_run(agent_prompt: str, route: dict) -> None:
     print("\n## Final Agent Prompt")
     print(agent_prompt)
     print("## End Final Agent Prompt")
+
+
+def _display_path(path: Path) -> str:
+    try:
+        return str(path.relative_to(state.ROOT_DIR))
+    except ValueError:
+        return str(path)
+
+
+def _print_charter_summary(summary: charter.CharterSummary) -> None:
+    print(f"Project charter: {summary.project_name}")
+    print(f"Status: {summary.status}")
+    print(f"Directory: {_display_path(summary.project_dir)}")
+    print("Files:")
+    for path in summary.files:
+        print(f"  - {_display_path(path)}")
+
+
+def _handle_charter_command(args: argparse.Namespace) -> int:
+    if args.charter_command == "init":
+        summary = charter.ensure_project_charter(args.project_name)
+        _print_charter_summary(summary)
+        return 0
+    if args.charter_command == "status":
+        summary = charter.ensure_project_charter(args.project_name)
+        _print_charter_summary(summary)
+        return 0
+    if args.charter_command == "review":
+        summary = charter.set_status(args.project_name, charter.STATUS_UNDER_REVIEW)
+        _print_charter_summary(summary)
+        return 0
+    if args.charter_command == "approve":
+        summary = charter.set_status(args.project_name, charter.STATUS_APPROVED)
+        _print_charter_summary(summary)
+        return 0
+    if args.charter_command == "start":
+        summary = charter.set_status(
+            args.project_name,
+            charter.STATUS_IMPLEMENTATION_STARTED,
+        )
+        _print_charter_summary(summary)
+        return 0
+    raise ValueError(f"Unknown charter command: {args.charter_command}")
+
+
+def _handle_lanes_plan(project_name: str, objective: str) -> int:
+    plan = lanes.plan_lanes(
+        objective,
+        project_name=project_name,
+    )
+    charter_required = charter.requires_approved_charter(
+        objective,
+        project_name=project_name,
+    )
+    charter_status = charter.get_status(project_name)
+    if charter_required:
+        charter.ensure_project_charter(project_name)
+
+    packet_paths = lanes.write_lane_packets(plan)
+    session = lane_session.create_session(
+        plan,
+        packet_paths,
+        charter_required=charter_required,
+        charter_status=charter_status,
+    )
+    print(lanes.format_lane_plan(plan, packet_paths))
+    print(f"\nLane session saved: {session.session_id}")
+    print(f"Manifest: {_display_path(lane_session.session_path(session.session_id))}")
+    if charter_required and charter_status not in charter.APPROVED_OR_LATER:
+        print(f"Implementation gate: {charter.block_reason(project_name, charter_status)}")
+    print(
+        "\nJarvis only generated packets, a session manifest, and command hints; "
+        "no agents were launched."
+    )
+    return 0
+
+
+def _handle_lanes_show(session_id: str | None) -> int:
+    if not session_id:
+        sessions = lane_session.list_sessions()
+        if not sessions:
+            print("No lane sessions found.")
+            return 0
+        print("Lane sessions:")
+        for session in sessions:
+            print(
+                f"  - {session.session_id} "
+                f"[{session.status}] project={session.project_name} "
+                f"updated={session.updated_at}"
+            )
+        return 0
+    session = lane_session.load_session(session_id)
+    print(lane_session.format_session(session))
+    return 0
+
+
+def _handle_lanes_status(session_id: str) -> int:
+    session = lane_session.load_session(session_id)
+    print(lane_session.format_status(session))
+    return 0
+
+
+def _handle_lanes_run(agent: str, session_id: str) -> int:
+    session = lane_session.load_session(session_id)
+    if session.charter_required:
+        current_status = charter.get_status(session.project_name)
+        if current_status != session.charter_status:
+            session.charter_status = current_status
+            lane_session.save_session(session)
+    lane = lane_session.next_ready_lane_for_agent(session, agent)
+    if lane is None:
+        print(f"No pending unblocked {agent} lane found for session {session_id}.")
+        print(lane_session.format_status(session))
+        return 1
+
+    if (
+        session.charter_required
+        and lane.can_edit_files
+        and lane.agent == "codex"
+        and session.charter_status not in charter.APPROVED_OR_LATER
+    ):
+        print(charter.block_reason(session.project_name, session.charter_status))
+        print(f"Blocked lane: {lane.lane_id}")
+        print(f"Packet: {lane.packet_path}")
+        return 1
+
+    lane_session.mark_lane_running(session, lane.lane_id)
+    print(f"Lane marked running: {lane.lane_id}")
+    print(f"Agent: {lane.agent}")
+    print(f"Packet: {lane.packet_path}")
+    print(f"Run manually: {lane.run_command_hint}")
+    print("Jarvis did not launch the agent.")
+    return 0
 
 
 def _apply_explicit_agent_override(objective: str, route: dict) -> dict:
@@ -722,6 +920,115 @@ def _launch_codex_after_gemini(
     return returncode
 
 
+def _apply_premium_floor(
+    objective: str,
+    route: dict,
+    *,
+    allow_flash: bool = False,
+) -> tuple[dict, planner.PremiumFloorResult]:
+    """Coerce a Qwen route to satisfy the premium model floor for high-impact work."""
+
+    impact_level = planner.classify_impact(objective)
+    decision = planner.decide(objective)
+    floor = planner.enforce_premium_floor(
+        impact_level,
+        route.get("agent", ""),
+        route.get("model", ""),
+        route.get(
+            "effort",
+            model_registry.default_effort_for_agent(route.get("agent", "")),
+        ),
+        domain_tags=decision.domain_tags,
+        allow_flash=allow_flash,
+    )
+    if not floor.coerced:
+        return route, floor
+
+    coerced = dict(route)
+    coerced["agent"] = floor.agent
+    coerced["model"] = floor.model
+    coerced["reason"] = (
+        f"{floor.reason} Original Qwen reason: {route.get('reason', '').strip()}"
+    ).strip()
+    fallback_agent, fallback_model = model_registry.default_fallback_for_agent(
+        floor.agent
+    )
+    coerced["fallback_agent"] = fallback_agent
+    coerced["fallback_model"] = fallback_model
+    return coerced, floor
+
+
+def _emit_premium_floor_packet(
+    project_name: str,
+    objective: str,
+    route: dict,
+    floor: planner.PremiumFloorResult,
+    task_id: str,
+) -> int:
+    """Save a planner packet for a packet-only premium model and exit cleanly."""
+
+    impact_level = planner.classify_impact(objective)
+    decision = planner.decide(objective, project_name=project_name)
+    coerced_decision = planner.PlannerDecision(
+        planner_needed=True,
+        planner_family=floor.agent,
+        reasoning_effort=floor.effort,
+        reason=floor.reason,
+        execution_agent_recommendation=floor.agent,
+        review_agent_recommendation=decision.review_agent_recommendation,
+        confidence=decision.confidence,
+        triggers=decision.triggers,
+        impact_level=impact_level,
+        domain_tags=decision.domain_tags,
+        task_complexity=decision.task_complexity,
+        prompt_quality=decision.prompt_quality,
+        scope_size=decision.scope_size,
+        expected_agent_loops=decision.expected_agent_loops,
+        expected_usage=decision.expected_usage,
+        planner_model=floor.model,
+        planner_effort=floor.effort,
+        executor_agent=floor.agent,
+        executor_model=floor.model,
+        executor_effort=floor.effort,
+        reviewer_agent=decision.reviewer_agent,
+        reviewer_model=decision.reviewer_model,
+        escalation_policy=(
+            "Premium floor packet only. Do not auto-launch the planner. "
+            "Review the packet, then send it to the chosen frontier model manually."
+        ),
+        conservation_notes=decision.conservation_notes,
+    )
+    packet_text = planner.build_packet(
+        objective,
+        coerced_decision,
+        project_name=project_name,
+    )
+    packet_path = planner.write_packet(packet_text)
+    try:
+        display_path = packet_path.relative_to(state.ROOT_DIR)
+    except ValueError:
+        display_path = packet_path
+
+    print(
+        "\nPremium floor enforced: this objective requires a manual planner packet."
+    )
+    print(f"Impact level: {impact_level}")
+    print(f"Planner: {floor.agent}/{floor.model} effort={floor.effort}")
+    if floor.original_agent:
+        print(
+            f"Original Qwen choice: {floor.original_agent}/{floor.original_model} "
+            f"(coerced upward)"
+        )
+    print(f"Packet saved: {display_path}")
+    print("Jarvis did not call any frontier model. Review the packet, then "
+          "launch the planner manually if you approve the spend.")
+    state.append_agent_log(
+        f"Route {task_id}: premium floor produced manual packet "
+        f"{display_path} for {floor.agent}/{floor.model} {floor.effort}."
+    )
+    return 0
+
+
 def _route_task(
     project_name: str,
     objective: str,
@@ -731,6 +1038,7 @@ def _route_task(
     review_after_codex: bool | None = None,
     model_override: str | None = None,
     auto_launch_claude: bool = False,
+    allow_flash: bool = False,
 ) -> int:
     """Run the Qwen-first routing workflow."""
     prompt = qwen.build_routing_prompt(project_name, objective)
@@ -757,6 +1065,7 @@ def _route_task(
         return 1
 
     route = _apply_explicit_agent_override(objective, route)
+    route, floor = _apply_premium_floor(objective, route, allow_flash=allow_flash)
     gemini_model = _effective_gemini_model(route, model_override)
     task_id = state.create_task(project_name, objective)
     state.append_agent_log(
@@ -766,6 +1075,12 @@ def _route_task(
         f"(fallback {route['fallback_agent']} / {route['fallback_model']}; "
         f"{route['risk_level']} risk). Reason: {route['reason']}"
     )
+    if floor.coerced:
+        state.append_agent_log(
+            f"Route {task_id}: premium floor coerced "
+            f"{floor.original_agent}/{floor.original_model} -> "
+            f"{floor.agent}/{floor.model} {floor.effort}."
+        )
     if model_override:
         state.append_agent_log(
             f"Route {task_id}: Gemini model override set to {gemini_model}."
@@ -774,12 +1089,23 @@ def _route_task(
     print(f"Chosen agent: {route['agent']}")
     print(f"Chosen model: {route['model']}")
     print(f"Fallback: {route['fallback_agent']} / {route['fallback_model']}")
+    if floor.coerced:
+        print(
+            f"Premium floor: coerced from "
+            f"{floor.original_agent}/{floor.original_model} to "
+            f"{floor.agent}/{floor.model} effort={floor.effort}."
+        )
     if model_override:
         print(f"Gemini model override: {gemini_model}")
     print(f"Reason: {route['reason']}")
     print(f"Risk level: {route['risk_level']}")
     print("\nTask packet:")
     print(route["task_packet"])
+
+    if floor.coerced and floor.executable_kind == model_registry.EXECUTABLE_KIND_PACKET:
+        return _emit_premium_floor_packet(
+            project_name, objective, route, floor, task_id
+        )
 
     if dry_run_agent:
         agent_prompt = _build_final_agent_prompt(project_name, objective, route)
@@ -980,18 +1306,17 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 state.build_role_packet(args.project_name, args.objective, args.agent)
             )
+        elif args.command == "charter":
+            return _handle_charter_command(args)
         elif args.command == "lanes":
             if args.lanes_command == "plan":
-                plan = lanes.plan_lanes(
-                    args.objective,
-                    project_name=args.project_name,
-                )
-                packet_paths = lanes.write_lane_packets(plan)
-                print(lanes.format_lane_plan(plan, packet_paths))
-                print(
-                    "\nJarvis only generated packets and command hints; "
-                    "no agents were launched."
-                )
+                return _handle_lanes_plan(args.project_name, args.objective)
+            if args.lanes_command == "show":
+                return _handle_lanes_show(args.session)
+            if args.lanes_command == "status":
+                return _handle_lanes_status(args.session)
+            if args.lanes_command == "run":
+                return _handle_lanes_run(args.agent, args.session)
             else:
                 parser.error(f"Unknown lanes command: {args.lanes_command}")
         elif args.command == "route":
@@ -1004,6 +1329,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.review_after_codex,
                 args.model,
                 args.auto_launch_claude,
+                args.allow_flash,
             )
         elif args.command == "shell":
             return shell.run_shell()
