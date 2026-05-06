@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import io
+import os
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 import cli
@@ -126,6 +130,14 @@ class ShellRunTests(unittest.TestCase):
 
 
 class CLIBackwardCompatibilityTests(unittest.TestCase):
+    def test_natural_objective_normalizes_to_jarvis_route(self) -> None:
+        args = cli._normalize_argv(["fix", "the", "router"])
+
+        self.assertEqual(args, ["route", "jarvis", "fix the router"])
+
+    def test_empty_cli_args_normalize_to_shell(self) -> None:
+        self.assertEqual(cli._normalize_argv([]), ["shell"])
+
     def test_route_command_still_parses(self) -> None:
         parser = cli._create_parser()
         args = parser.parse_args(
@@ -142,6 +154,47 @@ class CLIBackwardCompatibilityTests(unittest.TestCase):
         args = parser.parse_args(["shell"])
 
         self.assertEqual(args.command, "shell")
+
+
+class JarvisWrapperTests(unittest.TestCase):
+    def _run_wrapper_with_fake_python(self, *args: str) -> list[str]:
+        root = Path(cli.__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            log_path = temp_path / "python-argv.log"
+            fake_python = temp_path / "python3"
+            fake_python.write_text(
+                "#!/usr/bin/env bash\n"
+                'printf "%s\\n" "$@" > "$JARVIS_FAKE_PYTHON_LOG"\n',
+                encoding="utf-8",
+            )
+            os.chmod(fake_python, 0o755)
+            env = os.environ.copy()
+            env["PATH"] = f"{temp_path}{os.pathsep}{env.get('PATH', '')}"
+            env["JARVIS_FAKE_PYTHON_LOG"] = str(log_path)
+
+            completed = subprocess.run(
+                [str(root / "jarvis"), *args],
+                cwd=str(root),
+                text=True,
+                check=False,
+                capture_output=True,
+                env=env,
+                timeout=10,
+            )
+
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            return log_path.read_text(encoding="utf-8").splitlines()
+
+    def test_no_args_opens_shell(self) -> None:
+        argv = self._run_wrapper_with_fake_python()
+
+        self.assertEqual(argv[-1], "shell")
+
+    def test_quoted_objective_routes_as_one_shot(self) -> None:
+        argv = self._run_wrapper_with_fake_python("Fix CTA copy")
+
+        self.assertEqual(argv[-3:], ["route", "jarvis", "Fix CTA copy"])
 
 
 if __name__ == "__main__":

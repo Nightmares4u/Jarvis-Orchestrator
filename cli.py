@@ -25,6 +25,22 @@ from core.agents import claude, codex, gemini, qwen
 PLACEHOLDER_OBJECTIVE = "Placeholder objective: prepare context for the next approved task."
 DEFAULT_GEMINI_TIMEOUT_SECONDS = 180
 DEFAULT_REVIEW_TIMEOUT_SECONDS = 300
+NATURAL_ONE_SHOT_PROJECT = "jarvis"
+CLI_COMMANDS = {
+    "status",
+    "projects",
+    "projects-detail",
+    "doctor",
+    "memory",
+    "usage",
+    "remember",
+    "context",
+    "task",
+    "packet",
+    "route",
+    "shell",
+    "review",
+}
 
 
 def _positive_timeout(value: str) -> int:
@@ -319,6 +335,23 @@ def _create_parser() -> argparse.ArgumentParser:
     )
 
     return parser
+
+
+def _normalize_argv(argv: list[str] | None) -> list[str]:
+    """Map natural CLI input to the existing route command."""
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        return ["shell"]
+
+    first = args[0]
+    if first in CLI_COMMANDS or first.startswith("-"):
+        return args
+
+    objective = " ".join(args).strip()
+    if not objective:
+        return ["shell"]
+    return ["route", NATURAL_ONE_SHOT_PROJECT, objective]
 
 
 def _build_final_agent_prompt(project_name: str, objective: str, route: dict) -> str:
@@ -863,7 +896,7 @@ def _route_task(
 def main(argv: list[str] | None = None) -> int:
     """Run the Jarvis CLI."""
     parser = _create_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_normalize_argv(argv))
 
     try:
         if args.command == "status":

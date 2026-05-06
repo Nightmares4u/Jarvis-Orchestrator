@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
-# Jarvis interactive shell launcher.
-# Forwards to `python3 cli.py shell` from the repo root.
+# Jarvis natural launcher.
+# No args opens the shell. Known CLI commands are forwarded. Any other args are
+# treated as a natural one-shot objective for the Jarvis project.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 "${SCRIPT_DIR}/cli.py" shell "$@"
+
+if [[ $# -eq 0 ]]; then
+  exec python3 "${SCRIPT_DIR}/cli.py" shell
+fi
+
+case "$1" in
+  status|projects|projects-detail|doctor|memory|usage|remember|context|task|packet|route|shell|review)
+    exec python3 "${SCRIPT_DIR}/cli.py" "$@"
+    ;;
+  *)
+    exec python3 "${SCRIPT_DIR}/cli.py" route jarvis "$*"
+    ;;
+esac
