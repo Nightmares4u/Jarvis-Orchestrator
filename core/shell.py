@@ -37,6 +37,8 @@ HELP_TEXT = (
     "                       Update usage pressure (e.g. usage set claude low).\n"
     "  route <objective>    Show the equivalent `python3 cli.py route` command.\n"
     "  plan <objective>     Run planner classification and prepare a packet.\n"
+    "  lanes plan <objective>\n"
+    "                       Show the equivalent lane packet planning command.\n"
     "  plan <<              Enter/paste a multi-line objective; end with '.'.\n"
     "  route <<             Enter/paste a multi-line objective; end with '.'.\n"
     "  <bare objective>     Same as 'plan <objective>'.\n"
@@ -62,6 +64,7 @@ SHELL_KEYWORDS = {
     "project",
     "route",
     "plan",
+    "lanes",
     "usage",
 }
 DEFAULT_MULTILINE_MARKER = "."
@@ -91,6 +94,14 @@ def _format_route_command(project: str, objective: str) -> str:
     return (
         f"python3 cli.py route {shlex.quote(project_token)} "
         f"{shlex.quote(objective)} --review-after-codex"
+    )
+
+
+def _format_lanes_command(project: str, objective: str) -> str:
+    project_token = project or "<project>"
+    return (
+        f"python3 cli.py lanes plan {shlex.quote(project_token)} "
+        f"{shlex.quote(objective)}"
     )
 
 
@@ -209,6 +220,22 @@ def _handle_route(
         stdout,
         "Run this command to execute through the existing route pipeline:\n  "
         + _format_route_command(project_name, objective),
+    )
+
+
+def _handle_lanes_plan(
+    objective: str,
+    *,
+    project_name: str,
+    stdout: IO[str],
+) -> None:
+    if not objective:
+        _print(stdout, "Error: lanes plan requires an objective.")
+        return
+    _print(
+        stdout,
+        "Run this command to generate lane packets without launching agents:\n  "
+        + _format_lanes_command(project_name, objective),
     )
 
 
@@ -336,6 +363,18 @@ def run_shell(
                     stdout=stdout,
                 )
             _handle_route(
+                objective,
+                project_name=active_project,
+                stdout=stdout,
+            )
+            continue
+        if command.name == "lanes":
+            parts = shlex.split(command.argument)
+            if not parts or parts[0].lower() != "plan":
+                _print(stdout, "Error: lanes expects `lanes plan <objective>`.")
+                continue
+            objective = " ".join(parts[1:]).strip()
+            _handle_lanes_plan(
                 objective,
                 project_name=active_project,
                 stdout=stdout,

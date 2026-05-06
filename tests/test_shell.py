@@ -155,6 +155,15 @@ class CLIBackwardCompatibilityTests(unittest.TestCase):
 
         self.assertEqual(args.command, "shell")
 
+    def test_lanes_plan_subcommand_is_registered(self) -> None:
+        parser = cli._create_parser()
+        args = parser.parse_args(["lanes", "plan", "jarvis", "split the work"])
+
+        self.assertEqual(args.command, "lanes")
+        self.assertEqual(args.lanes_command, "plan")
+        self.assertEqual(args.project_name, "jarvis")
+        self.assertEqual(args.objective, "split the work")
+
 
 class JarvisWrapperTests(unittest.TestCase):
     def _run_wrapper_with_fake_python(self, *args: str) -> list[str]:
@@ -195,6 +204,16 @@ class JarvisWrapperTests(unittest.TestCase):
         argv = self._run_wrapper_with_fake_python("Fix CTA copy")
 
         self.assertEqual(argv[-3:], ["route", "jarvis", "Fix CTA copy"])
+
+    def test_lanes_command_is_forwarded(self) -> None:
+        argv = self._run_wrapper_with_fake_python(
+            "lanes",
+            "plan",
+            "jarvis",
+            "split the work",
+        )
+
+        self.assertEqual(argv[-4:], ["lanes", "plan", "jarvis", "split the work"])
 
 
 if __name__ == "__main__":

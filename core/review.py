@@ -102,16 +102,18 @@ def build_gemini_diff_review_prompt(
     """Build the bounded Gemini review prompt for Codex changes."""
     qwen_decision = json.dumps(route, indent=2, sort_keys=True)
     truncation_note = (
-        "The git diff was truncated before review because it exceeded the "
+        "The staged/unstaged git diff packet was truncated before review "
+        "because it exceeded the "
         f"configured cap. Original diff length: "
         f"{git_context.get('original_diff_chars')} characters."
         if git_context.get("diff_truncated")
-        else "The git diff was not truncated."
+        else "The staged/unstaged git diff packet was not truncated."
     )
     return (
         "# Jarvis v0.7 Gemini Review After Codex Execution\n\n"
         "You are Gemini reviewing Codex's completed changes for Project Jarvis.\n"
-        "Review only the supplied git diff against the original objective. Do not "
+        "Review only the supplied staged diffs, unstaged diffs, and untracked "
+        "file contents against the original objective. Do not "
         "suggest unrelated refactors or broaden the scope. Identify correctness "
         "issues, objective mismatches, regressions, missing verification, and "
         "specific follow-up fixes if needed.\n\n"

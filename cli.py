@@ -14,6 +14,7 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
+from core import lanes
 from core import model_registry
 from core import review
 from core import shell
@@ -37,6 +38,7 @@ CLI_COMMANDS = {
     "context",
     "task",
     "packet",
+    "lanes",
     "route",
     "shell",
     "review",
@@ -243,6 +245,20 @@ def _create_parser() -> argparse.ArgumentParser:
         choices=sorted(state.AGENT_ROLE_GUIDANCE),
         help="Target agent role.",
     )
+
+    lanes_parser = subparsers.add_parser(
+        "lanes",
+        help="Plan parallel-safe manual agent lanes and write lane packets.",
+    )
+    lanes_subparsers = lanes_parser.add_subparsers(
+        dest="lanes_command", required=True
+    )
+    lanes_plan_parser = lanes_subparsers.add_parser(
+        "plan",
+        help="Create Codex/Gemini/Claude packet lanes without launching agents.",
+    )
+    lanes_plan_parser.add_argument("project_name", help="Project name from PROJECTS.md.")
+    lanes_plan_parser.add_argument("objective", help="Written objective to decompose.")
 
     route_parser = subparsers.add_parser(
         "route", help="Ask local Qwen to route an objective to the right agent."
@@ -964,6 +980,20 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 state.build_role_packet(args.project_name, args.objective, args.agent)
             )
+        elif args.command == "lanes":
+            if args.lanes_command == "plan":
+                plan = lanes.plan_lanes(
+                    args.objective,
+                    project_name=args.project_name,
+                )
+                packet_paths = lanes.write_lane_packets(plan)
+                print(lanes.format_lane_plan(plan, packet_paths))
+                print(
+                    "\nJarvis only generated packets and command hints; "
+                    "no agents were launched."
+                )
+            else:
+                parser.error(f"Unknown lanes command: {args.lanes_command}")
         elif args.command == "route":
             return _route_task(
                 args.project_name,

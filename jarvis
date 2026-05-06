@@ -10,7 +10,7 @@ if [[ $# -eq 0 ]]; then
 fi
 
 case "$1" in
-  status|projects|projects-detail|doctor|memory|usage|remember|context|task|packet|route|shell|review)
+  status|projects|projects-detail|doctor|memory|usage|remember|context|task|packet|lanes|route|shell|review)
     exec python3 "${SCRIPT_DIR}/cli.py" "$@"
     ;;
   *)
