@@ -30,6 +30,8 @@ class ModelRegistryTests(unittest.TestCase):
             ("codex", "gpt-5.3"): ("medium", "high"),
             ("claude", "claude-opus-4.7"): ("medium", "high", "xhigh", "max"),
             ("claude", "claude-sonnet"): ("medium", "high", "xhigh"),
+            ("gemini", "gemini-3-flash"): ("low", "medium"),
+            ("gemini", "gemini-3"): ("medium", "high"),
             ("gemini", "gemini-3.1-pro"): ("medium", "high", "xhigh"),
             ("gemini", "gemini-2.5-pro"): ("medium", "high"),
             ("gemini", "gemini-2.5-flash"): ("low", "medium"),

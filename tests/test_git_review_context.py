@@ -128,6 +128,76 @@ class GitReviewContextCollectionTests(unittest.TestCase):
         self.assertIn("unstaged marker", prompt)
         self.assertIn("untracked packet marker", prompt)
 
+    def test_current_worktree_context_changed_files_remains_compatible(self) -> None:
+        (self.repo / "tracked.py").write_text(
+            "print('worktree marker')\n", encoding="utf-8"
+        )
+
+        context = self._context()
+
+        self.assertEqual(context["review_diff_source"], "working tree")
+        self.assertIn("tracked.py", context["changed_files"])
+        self.assertIn("## Unstaged Git Diff", context["git_diff"])
+        self.assertIn("worktree marker", context["git_diff"])
+
+    def test_commit_context_includes_git_show_diff(self) -> None:
+        (self.repo / "tracked.py").write_text(
+            "print('committed marker')\n", encoding="utf-8"
+        )
+        _git(self.repo, "add", "tracked.py")
+        _git(self.repo, "commit", "-m", "bugfix")
+
+        context = state.collect_project_git_commit_review_context(
+            str(self.repo), "HEAD"
+        )
+
+        self.assertEqual(context["review_diff_source"], "commit HEAD")
+        self.assertEqual(context["changed_files"], ["tracked.py"])
+        self.assertIn("tracked.py", context["git_diff_stat"])
+        self.assertIn("commit ", context["git_diff"])
+        self.assertIn("committed marker", context["git_diff"])
+
+    def test_range_context_includes_git_diff_range(self) -> None:
+        (self.repo / "tracked.py").write_text(
+            "print('range marker')\n", encoding="utf-8"
+        )
+        _git(self.repo, "add", "tracked.py")
+        _git(self.repo, "commit", "-m", "range bugfix")
+
+        context = state.collect_project_git_range_review_context(
+            str(self.repo), "HEAD~1..HEAD"
+        )
+
+        self.assertEqual(context["review_diff_source"], "range HEAD~1..HEAD")
+        self.assertEqual(context["changed_files"], ["tracked.py"])
+        self.assertIn("tracked.py", context["git_diff_stat"])
+        self.assertIn("range marker", context["git_diff"])
+
+    def test_review_prompt_includes_changed_files_for_committed_diff(self) -> None:
+        (self.repo / "tracked.py").write_text(
+            "print('prompt commit marker')\n", encoding="utf-8"
+        )
+        _git(self.repo, "add", "tracked.py")
+        _git(self.repo, "commit", "-m", "prompt bugfix")
+
+        context = state.collect_project_git_commit_review_context(
+            str(self.repo), "HEAD"
+        )
+        prompt = review.build_gemini_diff_review_prompt(
+            project_name="jarvis-test",
+            project_path=str(self.repo),
+            objective="Review committed changes.",
+            route={"agent": "gemini", "model": "gemini-3.1-pro"},
+            codex_output="No Codex output.",
+            git_context=context,
+        )
+
+        self.assertIn("## Review Diff Source", prompt)
+        self.assertIn("commit HEAD", prompt)
+        self.assertIn("## Changed Files", prompt)
+        self.assertIn("- tracked.py", prompt)
+        self.assertIn("prompt commit marker", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

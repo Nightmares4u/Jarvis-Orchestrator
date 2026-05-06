@@ -11,8 +11,8 @@ class TestReviewModelSelection(unittest.TestCase):
     def test_low_risk_docs(self):
         git_context = {"git_status_short": " M docs/README.md\n M docs/setup.md"}
         model = cli._resolve_review_model(git_context, None)
-        # Should be a flash model or gemini-2.5-flash if gemini-3-flash unavailable
-        self.assertIn("flash", model)
+        self.assertIn(model, {"gemini-3-flash", "gemini-3"})
+        self.assertNotEqual(model, "gemini-2.5-flash")
         
     def test_normal_code_review(self):
         git_context = {"git_status_short": " M src/utils.py"}
@@ -30,6 +30,27 @@ class TestReviewModelSelection(unittest.TestCase):
         git_context = {"git_status_short": " M cli.py"}
         model = cli._resolve_review_model(git_context, None)
         self.assertNotEqual(model, "gemini-2.5-flash")
+
+    def test_commit_changed_files_drive_model_selection(self):
+        git_context = {
+            "review_diff_source": "commit HEAD",
+            "changed_files": ["core/state.py"],
+            "git_status_short": "",
+            "git_diff_stat": "",
+        }
+        model = cli._resolve_review_model(git_context, None)
+        expected = "gemini-3.1-pro-preview" if model_registry.is_executable_model_for_agent("gemini", "gemini-3.1-pro-preview") else "gemini-3.1-pro"
+        self.assertEqual(model, expected)
+
+    def test_range_changed_files_drive_model_selection(self):
+        git_context = {
+            "review_diff_source": "range HEAD~1..HEAD",
+            "changed_files": ["docs/README.md"],
+            "git_status_short": "",
+            "git_diff_stat": "",
+        }
+        model = cli._resolve_review_model(git_context, None)
+        self.assertEqual(model, "gemini-3-flash")
 
 if __name__ == "__main__":
     unittest.main()

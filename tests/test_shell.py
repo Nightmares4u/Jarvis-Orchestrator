@@ -155,6 +155,39 @@ class CLIBackwardCompatibilityTests(unittest.TestCase):
 
         self.assertEqual(args.command, "shell")
 
+    def test_review_commit_and_range_options_parse(self) -> None:
+        parser = cli._create_parser()
+        commit_args = parser.parse_args(
+            ["review", "jarvis", "Review this bugfix", "--commit", "HEAD"]
+        )
+        range_args = parser.parse_args(
+            ["review", "jarvis", "Review this bugfix", "--range", "HEAD~1..HEAD"]
+        )
+
+        self.assertEqual(commit_args.commit, "HEAD")
+        self.assertEqual(range_args.revision_range, "HEAD~1..HEAD")
+
+    def test_review_commit_shortcut_parses(self) -> None:
+        parser = cli._create_parser()
+        args = parser.parse_args(["review-commit", "HEAD"])
+
+        self.assertEqual(args.command, "review-commit")
+        self.assertEqual(args.project, "jarvis")
+        self.assertEqual(args.commit, "HEAD")
+
+    def test_auto_launch_codex_revision_flag_parses(self) -> None:
+        parser = cli._create_parser()
+        args = parser.parse_args(
+            [
+                "review",
+                "jarvis",
+                "Review this bugfix",
+                "--auto-launch-codex-revision",
+            ]
+        )
+
+        self.assertTrue(args.auto_launch_codex_revision)
+
     def test_lanes_plan_subcommand_is_registered(self) -> None:
         parser = cli._create_parser()
         args = parser.parse_args(["lanes", "plan", "jarvis", "split the work"])

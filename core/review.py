@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from core import state
-from core.agents import claude
+from core.agents import claude, codex
 
 
 GEMINI_REVIEW_DECISIONS = {"accept", "revise", "escalate", "reject"}
@@ -101,6 +101,9 @@ def build_gemini_diff_review_prompt(
 ) -> str:
     """Build the bounded Gemini review prompt for Codex changes."""
     qwen_decision = json.dumps(route, indent=2, sort_keys=True)
+    changed_files = changed_files_from_git_context(git_context)
+    changed_files_text = "\n".join(f"- {path}" for path in changed_files) or "- (none)"
+    diff_source = str(git_context.get("review_diff_source") or "working tree")
     truncation_note = (
         "The staged/unstaged git diff packet was truncated before review "
         "because it exceeded the "
@@ -139,6 +142,10 @@ def build_gemini_diff_review_prompt(
         "## Project\n\n"
         f"- Name: {project_name.strip()}\n"
         f"- Path: {project_path.strip()}\n\n"
+        "## Review Diff Source\n\n"
+        f"{diff_source}\n\n"
+        "## Changed Files\n\n"
+        f"{changed_files_text}\n\n"
         "## Qwen Route Decision\n\n"
         f"```json\n{qwen_decision}\n```\n\n"
         "## Codex Output\n\n"
@@ -272,7 +279,12 @@ def _parse_diff_stat_changed_files(diff_stat: str) -> list[str]:
 
 def changed_files_from_git_context(git_context: dict) -> tuple[str, ...]:
     """Extract a stable changed-file list from collected git review context."""
-    files = _parse_status_changed_files(git_context.get("git_status_short") or "")
+    explicit_files = git_context.get("changed_files")
+    if isinstance(explicit_files, (list, tuple)):
+        files = [str(path).strip() for path in explicit_files if str(path).strip()]
+    else:
+        files = []
+    files.extend(_parse_status_changed_files(git_context.get("git_status_short") or ""))
     files.extend(_parse_diff_stat_changed_files(git_context.get("git_diff_stat") or ""))
 
     seen = set()
@@ -527,6 +539,26 @@ def save_codex_revision_prompt(
     return run_path
 
 
+def launch_codex_revision_prompt(
+    prompt_path: Path,
+    project_path: str,
+    launcher=None,
+) -> int:
+    """Launch Codex with a previously saved revision prompt."""
+    try:
+        prompt = prompt_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise RuntimeError(f"Could not read Codex revision prompt {prompt_path}: {exc}") from exc
+
+    print("\nAuto-launching Codex revision.")
+    print(f"Prompt path: {prompt_path}")
+    if launcher is None:
+        launcher = codex.launch
+    returncode = launcher(prompt, cwd=project_path or None)
+    print(f"Codex revision command exited with code {returncode}.")
+    return returncode
+
+
 def handle_gemini_review_decision(
     task_id: str,
     project_name: str,
@@ -537,6 +569,7 @@ def handle_gemini_review_decision(
     git_context: dict,
     codex_output: str = "",
     auto_launch_claude: bool = False,
+    auto_launch_codex_revision: bool = False,
 ) -> int:
     """Parse Gemini's decision and perform the v0.7 follow-up action."""
     try:
@@ -625,12 +658,32 @@ def handle_gemini_review_decision(
         except ValueError:
             display_prompt_path = prompt_path
         print(f"Codex revision prompt saved: {display_prompt_path}")
-        print("Codex was not launched automatically in v0.7.")
+        if not auto_launch_codex_revision:
+            print("Codex was not launched automatically.")
+            state.append_agent_log(
+                f"Route {task_id}: Codex revision prompt saved to "
+                f"_ai_state/runs/{prompt_path.name}; awaiting manual launch."
+            )
+            return 0
+
+        print("Auto-launch Codex revision flag enabled.")
+        try:
+            returncode = launch_codex_revision_prompt(
+                prompt_path=prompt_path,
+                project_path=project_path,
+            )
+        except RuntimeError as exc:
+            print(f"Error: {exc}")
+            state.append_agent_log(
+                f"Route {task_id}: Codex revision auto-launch failed: {exc}"
+            )
+            return 1
         state.append_agent_log(
             f"Route {task_id}: Codex revision prompt saved to "
-            f"_ai_state/runs/{prompt_path.name}; awaiting manual launch."
+            f"_ai_state/runs/{prompt_path.name}; auto-launched Codex revision "
+            f"with exit code {returncode}."
         )
-        return 0
+        return returncode
 
     if decision["decision"] == "escalate":
         print("\nGemini requested escalation. Use the prepared audit packet above.")

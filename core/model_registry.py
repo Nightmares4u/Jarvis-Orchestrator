@@ -107,6 +107,16 @@ MODEL_REGISTRY = {
         default_model="gemini-2.5-flash",
         default_effort="medium",
         variants={
+            "gemini-3-flash": ModelVariant(
+                "gemini-3-flash",
+                ("low", "medium"),
+                note="Gemini 3 Flash label for low-risk docs/simple reviews.",
+            ),
+            "gemini-3": ModelVariant(
+                "gemini-3",
+                ("medium", "high"),
+                note="Gemini 3 general label for simple review fallback.",
+            ),
             "gemini-3.1-pro": ModelVariant(
                 "gemini-3.1-pro", ("medium", "high", "xhigh")
             ),

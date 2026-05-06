@@ -516,7 +516,7 @@ def _run_project_git_command(project_path: Path, command: list[str]) -> tuple[bo
     except OSError as exc:
         return False, str(exc)
 
-    output = completed.stdout.strip()
+    output = completed.stdout.rstrip()
     if completed.returncode != 0:
         detail = completed.stderr.strip() or output or "git command failed"
         return False, detail
@@ -528,6 +528,8 @@ def _empty_git_review_context(project_path: str, error: str) -> dict:
         "project_path": project_path,
         "is_git_project": False,
         "error": error,
+        "review_diff_source": "unavailable",
+        "changed_files": [],
         "git_status_short": "",
         "git_diff_stat": "",
         "git_diff": "",
@@ -575,7 +577,10 @@ def _is_allowed_review_untracked_file(path: Path) -> bool:
 
 
 def _status_relative_path(line: str) -> str:
-    raw_relative_path = line[3:].strip()
+    if len(line) >= 3 and line[2] == " ":
+        raw_relative_path = line[3:].strip()
+    else:
+        raw_relative_path = line[2:].strip()
     if not raw_relative_path:
         return ""
     if raw_relative_path.startswith('"') and raw_relative_path.endswith('"'):
@@ -702,6 +707,25 @@ def _status_review_diff_paths(status_output: str, staged: bool) -> list[str]:
     return paths
 
 
+def _status_changed_review_paths(status_output: str) -> list[str]:
+    paths: list[str] = []
+    seen_paths: set[str] = set()
+
+    for line in status_output.splitlines():
+        if len(line) < 3:
+            continue
+
+        relative_path = _status_relative_path(line)
+        if not relative_path or not _is_allowed_review_file(Path(relative_path)):
+            continue
+        if relative_path in seen_paths:
+            continue
+        seen_paths.add(relative_path)
+        paths.append(relative_path)
+
+    return paths
+
+
 def _collect_git_diff(
     project_path: Path,
     status_output: str,
@@ -767,6 +791,8 @@ def collect_project_git_review_context(
         "project_path": str(path),
         "is_git_project": False,
         "error": "",
+        "review_diff_source": "working tree",
+        "changed_files": [],
         "git_status_short": "",
         "git_diff_stat": "",
         "git_diff": "",
@@ -804,6 +830,7 @@ def collect_project_git_review_context(
     )
     context["git_status_short"] = status_output if status_ok else f"ERROR: {status_output}"
     if status_ok:
+        context["changed_files"] = _status_changed_review_paths(status_output)
         context.update(
             _load_untracked_file_contents(path, status_output, max_untracked_chars)
         )
@@ -836,6 +863,196 @@ def collect_project_git_review_context(
         context["git_diff"] = diff_output
 
     return context
+
+
+def _resolve_review_project_path(project_path: str) -> tuple[Path | None, dict | None]:
+    raw_path = project_path.strip()
+    if not raw_path:
+        return None, _empty_git_review_context("", "No project path was provided.")
+
+    path = Path(raw_path).expanduser()
+    if not path.is_absolute():
+        path = ROOT_DIR / path
+
+    if not path.is_dir():
+        return None, _empty_git_review_context(
+            str(path), f"Project path does not exist or is not a directory: {path}"
+        )
+
+    ok, inside_work_tree = _run_project_git_command(
+        path, ["git", "rev-parse", "--is-inside-work-tree"]
+    )
+    if not ok or inside_work_tree.strip().lower() != "true":
+        error = inside_work_tree if not ok else f"Not a git work tree: {path}"
+        return None, _empty_git_review_context(str(path), error)
+
+    return path, None
+
+
+def _dedupe_allowed_changed_files(paths: str) -> list[str]:
+    changed_files: list[str] = []
+    seen_paths: set[str] = set()
+    for line in paths.splitlines():
+        path = line.strip()
+        if not path or not _is_allowed_review_file(Path(path)):
+            continue
+        if path in seen_paths:
+            continue
+        seen_paths.add(path)
+        changed_files.append(path)
+    return changed_files
+
+
+def _format_changed_files(changed_files: list[str]) -> str:
+    return "\n".join(f" M {path}" for path in changed_files)
+
+
+def _truncate_review_diff(diff_output: str, max_diff_chars: int) -> tuple[str, bool, int]:
+    original_chars = len(diff_output)
+    if original_chars > max_diff_chars:
+        return (
+            diff_output[:max_diff_chars].rstrip()
+            + "\n\n[TRUNCATED: git diff exceeded "
+            f"{max_diff_chars} characters; original length was {original_chars}.]",
+            True,
+            original_chars,
+        )
+    return diff_output, False, original_chars
+
+
+def _committed_diff_context(
+    path: Path,
+    source_label: str,
+    changed_files: list[str],
+    stat_output: str,
+    diff_output: str,
+    max_diff_chars: int,
+) -> dict:
+    diff, diff_truncated, original_diff_chars = _truncate_review_diff(
+        diff_output, max_diff_chars
+    )
+    return {
+        "project_path": str(path),
+        "is_git_project": True,
+        "error": "",
+        "review_diff_source": source_label,
+        "changed_files": changed_files,
+        "git_status_short": _format_changed_files(changed_files),
+        "git_diff_stat": stat_output,
+        "git_diff": diff,
+        "unstaged_git_diff_stat": "",
+        "unstaged_git_diff": "",
+        "staged_git_diff_stat": "",
+        "staged_git_diff": "",
+        "diff_truncated": diff_truncated,
+        "original_diff_chars": original_diff_chars,
+        "untracked_file_contents": "## Untracked/New File Contents\n\n(none)",
+        "untracked_content_truncated": False,
+        "original_untracked_content_chars": 0,
+    }
+
+
+def collect_project_git_commit_review_context(
+    project_path: str,
+    commit: str,
+    max_diff_chars: int = MAX_GEMINI_REVIEW_DIFF_CHARS,
+) -> dict:
+    """Collect review context for one committed diff using git show."""
+    path, error_context = _resolve_review_project_path(project_path)
+    if error_context is not None:
+        return error_context
+    assert path is not None
+
+    commit_ref = commit.strip()
+    if not commit_ref:
+        return _empty_git_review_context(str(path), "No commit was provided.")
+
+    names_ok, names_output = _run_project_git_command(
+        path,
+        ["git", "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", commit_ref],
+    )
+    if not names_ok:
+        return _empty_git_review_context(str(path), names_output)
+
+    changed_files = _dedupe_allowed_changed_files(names_output)
+    if not changed_files:
+        return _committed_diff_context(
+            path=path,
+            source_label=f"commit {commit_ref}",
+            changed_files=[],
+            stat_output="(no reviewable files)",
+            diff_output="(no reviewable diff)",
+            max_diff_chars=max_diff_chars,
+        )
+    pathspec = ["--", *changed_files] if changed_files else ["--"]
+    stat_ok, stat_output = _run_project_git_command(
+        path,
+        ["git", "show", "--stat", "--format=short", "--find-renames", commit_ref, *pathspec],
+    )
+    diff_ok, diff_output = _run_project_git_command(
+        path,
+        ["git", "show", "--patch", "--format=fuller", "--find-renames", commit_ref, *pathspec],
+    )
+    rendered_stat = stat_output if stat_ok else f"ERROR: {stat_output}"
+    rendered_diff = diff_output if diff_ok else f"ERROR: {diff_output}"
+    return _committed_diff_context(
+        path=path,
+        source_label=f"commit {commit_ref}",
+        changed_files=changed_files,
+        stat_output=rendered_stat,
+        diff_output=rendered_diff,
+        max_diff_chars=max_diff_chars,
+    )
+
+
+def collect_project_git_range_review_context(
+    project_path: str,
+    revision_range: str,
+    max_diff_chars: int = MAX_GEMINI_REVIEW_DIFF_CHARS,
+) -> dict:
+    """Collect review context for a committed range using git diff A..B."""
+    path, error_context = _resolve_review_project_path(project_path)
+    if error_context is not None:
+        return error_context
+    assert path is not None
+
+    range_ref = revision_range.strip()
+    if not range_ref:
+        return _empty_git_review_context(str(path), "No revision range was provided.")
+
+    names_ok, names_output = _run_project_git_command(
+        path, ["git", "diff", "--name-only", range_ref, "--"]
+    )
+    if not names_ok:
+        return _empty_git_review_context(str(path), names_output)
+
+    changed_files = _dedupe_allowed_changed_files(names_output)
+    if not changed_files:
+        return _committed_diff_context(
+            path=path,
+            source_label=f"range {range_ref}",
+            changed_files=[],
+            stat_output="(no reviewable files)",
+            diff_output="(no reviewable diff)",
+            max_diff_chars=max_diff_chars,
+        )
+    pathspec = ["--", *changed_files] if changed_files else ["--"]
+    stat_ok, stat_output = _run_project_git_command(
+        path, ["git", "diff", "--stat", "--find-renames", range_ref, *pathspec]
+    )
+    diff_ok, diff_output = _run_project_git_command(
+        path, ["git", "diff", "--find-renames", range_ref, *pathspec]
+    )
+    rendered_stat = stat_output if stat_ok else f"ERROR: {stat_output}"
+    rendered_diff = diff_output if diff_ok else f"ERROR: {diff_output}"
+    return _committed_diff_context(
+        path=path,
+        source_label=f"range {range_ref}",
+        changed_files=changed_files,
+        stat_output=rendered_stat,
+        diff_output=rendered_diff,
+        max_diff_chars=max_diff_chars,
+    )
 
 
 def format_project(project: dict) -> str:

@@ -47,6 +47,7 @@ CLI_COMMANDS = {
     "route",
     "shell",
     "review",
+    "review-commit",
 }
 
 
@@ -373,6 +374,14 @@ def _create_parser() -> argparse.ArgumentParser:
         ),
     )
     route_parser.add_argument(
+        "--auto-launch-codex-revision",
+        action="store_true",
+        help=(
+            "After a revise review decision and approved revision prompt generation, "
+            "launch Codex with the generated revision prompt. Does not commit or push."
+        ),
+    )
+    route_parser.add_argument(
         "--allow-flash",
         action="store_true",
         help=(
@@ -391,7 +400,7 @@ def _create_parser() -> argparse.ArgumentParser:
     )
 
     review_parser = subparsers.add_parser(
-        "review", help="Ask Gemini to review the current uncommitted project diff."
+        "review", help="Ask Gemini to review a working-tree, commit, or range diff."
     )
     review_parser.add_argument("project_name", help="Project name from PROJECTS.md.")
     review_parser.add_argument("objective", help="Objective or review focus.")
@@ -407,12 +416,75 @@ def _create_parser() -> argparse.ArgumentParser:
         default=DEFAULT_REVIEW_TIMEOUT_SECONDS,
         help="Gemini API timeout in seconds. Defaults to 300.",
     )
+    review_source_group = review_parser.add_mutually_exclusive_group()
+    review_source_group.add_argument(
+        "--commit",
+        help="Review one committed diff using git show <commit>.",
+    )
+    review_source_group.add_argument(
+        "--range",
+        dest="revision_range",
+        help="Review a committed range using git diff <range>, for example HEAD~1..HEAD.",
+    )
     review_parser.add_argument(
         "--auto-launch-claude",
         action="store_true",
         help=(
             "Future-safe escalation flag. Today Jarvis still prepares the "
             "Claude/Opus packet and prints the manual command instead of launching."
+        ),
+    )
+    review_parser.add_argument(
+        "--auto-launch-codex-revision",
+        action="store_true",
+        help=(
+            "After a revise review decision and approved revision prompt generation, "
+            "launch Codex with the generated revision prompt. Does not commit or push."
+        ),
+    )
+
+    review_commit_parser = subparsers.add_parser(
+        "review-commit",
+        help="Shortcut for reviewing a committed Jarvis diff with Gemini.",
+    )
+    review_commit_parser.add_argument("commit", help="Commit to review, for example HEAD.")
+    review_commit_parser.add_argument(
+        "objective",
+        nargs="?",
+        default="Review the committed bugfix diff.",
+        help="Optional review focus.",
+    )
+    review_commit_parser.add_argument(
+        "--project",
+        default=NATURAL_ONE_SHOT_PROJECT,
+        help="Project name from PROJECTS.md. Defaults to jarvis.",
+    )
+    review_commit_parser.add_argument(
+        "--model",
+        type=_gemini_model_argument,
+        default=None,
+        help="Gemini model for review. Defaults to dynamic policy.",
+    )
+    review_commit_parser.add_argument(
+        "--timeout",
+        type=_positive_timeout,
+        default=DEFAULT_REVIEW_TIMEOUT_SECONDS,
+        help="Gemini API timeout in seconds. Defaults to 300.",
+    )
+    review_commit_parser.add_argument(
+        "--auto-launch-claude",
+        action="store_true",
+        help=(
+            "Future-safe escalation flag. Today Jarvis still prepares the "
+            "Claude/Opus packet and prints the manual command instead of launching."
+        ),
+    )
+    review_commit_parser.add_argument(
+        "--auto-launch-codex-revision",
+        action="store_true",
+        help=(
+            "After a revise review decision and approved revision prompt generation, "
+            "launch Codex with the generated revision prompt. Does not commit or push."
         ),
     )
 
@@ -665,6 +737,7 @@ def _print_git_review_status(git_context: dict) -> None:
         print(f"Git context unavailable: {git_context.get('error') or 'unknown error'}")
         return
 
+    print(f"Review diff source: {git_context.get('review_diff_source') or 'working tree'}")
     status = git_context.get("git_status_short") or "(clean)"
     diff_stat = git_context.get("git_diff_stat") or "(no diff)"
     print("\nGit status --short:")
@@ -694,6 +767,7 @@ def _maybe_review_codex_changes_with_gemini(
     review_after_codex: bool | None,
     gemini_model: str,
     auto_launch_claude: bool = False,
+    auto_launch_codex_revision: bool = False,
 ) -> int:
     """Collect target diff and optionally ask Gemini to review Codex output."""
     git_context = state.collect_project_git_review_context(project_path)
@@ -767,6 +841,7 @@ def _maybe_review_codex_changes_with_gemini(
         git_context=git_context,
         codex_output=codex_output,
         auto_launch_claude=auto_launch_claude,
+        auto_launch_codex_revision=auto_launch_codex_revision,
     )
 
 
@@ -803,7 +878,14 @@ def _resolve_review_model(git_context: dict, requested_model: str | None) -> str
         return "gemini-3.1-pro"
     
     if is_docs_only:
-        for candidate in ("gemini-3.0-flash", "gemini-3.1-flash", "gemini-3-flash"):
+        for candidate in (
+            "gemini-3-flash",
+            "gemini-3.1-flash",
+            "gemini-3.0-flash",
+            "gemini-3",
+            "gemini-3.1-pro",
+            "gemini-3.1-pro-preview",
+        ):
             if model_registry.is_executable_model_for_agent("gemini", candidate):
                 return candidate
         return "gemini-2.5-flash"
@@ -816,11 +898,21 @@ def _review_current_diff(
     model: str | None = None,
     timeout: int = DEFAULT_REVIEW_TIMEOUT_SECONDS,
     auto_launch_claude: bool = False,
+    commit: str | None = None,
+    revision_range: str | None = None,
+    auto_launch_codex_revision: bool = False,
 ) -> int:
-    """Review the current uncommitted project diff without launching Codex."""
+    """Review a project diff without launching Codex first."""
     project = state.get_project(project_name)
     project_path = project.get("path", "").strip()
-    git_context = state.collect_project_git_review_context(project_path)
+    if commit:
+        git_context = state.collect_project_git_commit_review_context(project_path, commit)
+    elif revision_range:
+        git_context = state.collect_project_git_range_review_context(
+            project_path, revision_range
+        )
+    else:
+        git_context = state.collect_project_git_review_context(project_path)
     _print_git_review_status(git_context)
 
     untracked_contents = git_context.get("untracked_file_contents") or ""
@@ -830,7 +922,8 @@ def _review_current_diff(
         + ("included" if has_untracked_contents else "none")
     )
 
-    approval = input("\nReview current diff with Gemini? y/N ").strip().lower()
+    diff_source = git_context.get("review_diff_source") or "current diff"
+    approval = input(f"\nReview {diff_source} with Gemini? y/N ").strip().lower()
     if approval != "y":
         print("Gemini review skipped.")
         state.append_agent_log(
@@ -853,7 +946,7 @@ def _review_current_diff(
         "fallback_agent": "codex",
         "fallback_model": model_registry.default_model_for_agent("codex"),
         "risk_level": "medium",
-        "reason": "Standalone review of the current uncommitted working tree diff.",
+        "reason": f"Standalone review of {diff_source}.",
         "task_packet": objective.strip(),
     }
     review_prompt = review.build_gemini_diff_review_prompt(
@@ -866,7 +959,7 @@ def _review_current_diff(
     )
 
     try:
-        print("Calling Gemini API for current diff review...")
+        print(f"Calling Gemini API for {diff_source} review...")
         print(f"Model: {resolved_model}")
         print(f"Timeout seconds: {timeout}")
         output = gemini.run_gemini(review_prompt, model=resolved_model, timeout=timeout)
@@ -904,6 +997,7 @@ def _review_current_diff(
         git_context=git_context,
         codex_output="Standalone review command; no new Codex execution in this run.",
         auto_launch_claude=auto_launch_claude,
+        auto_launch_codex_revision=auto_launch_codex_revision,
     )
 
 
@@ -917,6 +1011,7 @@ def _launch_codex_after_gemini(
     review_after_codex: bool | None,
     gemini_model: str,
     auto_launch_claude: bool = False,
+    auto_launch_codex_revision: bool = False,
 ) -> int:
     """Ask for explicit approval, then hand Gemini output to Codex."""
     approval = input("\nLaunch Codex with Gemini output? y/N ").strip().lower()
@@ -959,6 +1054,7 @@ def _launch_codex_after_gemini(
         review_after_codex=review_after_codex,
         gemini_model=gemini_model,
         auto_launch_claude=auto_launch_claude,
+        auto_launch_codex_revision=auto_launch_codex_revision,
     )
     if review_returncode != 0:
         return review_returncode
@@ -1083,6 +1179,7 @@ def _route_task(
     review_after_codex: bool | None = None,
     model_override: str | None = None,
     auto_launch_claude: bool = False,
+    auto_launch_codex_revision: bool = False,
     allow_flash: bool = False,
 ) -> int:
     """Run the Qwen-first routing workflow."""
@@ -1204,6 +1301,7 @@ def _route_task(
             review_after_codex,
             gemini_model,
             auto_launch_claude,
+            auto_launch_codex_revision,
         )
 
     if route["agent"] == "claude":
@@ -1274,6 +1372,7 @@ def _route_task(
         review_after_codex=review_after_codex,
         gemini_model=gemini_model,
         auto_launch_claude=auto_launch_claude,
+        auto_launch_codex_revision=auto_launch_codex_revision,
     )
     if review_returncode != 0:
         return review_returncode
@@ -1374,6 +1473,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.review_after_codex,
                 args.model,
                 args.auto_launch_claude,
+                args.auto_launch_codex_revision,
                 args.allow_flash,
             )
         elif args.command == "shell":
@@ -1385,6 +1485,20 @@ def main(argv: list[str] | None = None) -> int:
                 args.model,
                 args.timeout,
                 args.auto_launch_claude,
+                args.commit,
+                args.revision_range,
+                args.auto_launch_codex_revision,
+            )
+        elif args.command == "review-commit":
+            return _review_current_diff(
+                args.project,
+                args.objective,
+                args.model,
+                args.timeout,
+                args.auto_launch_claude,
+                args.commit,
+                None,
+                args.auto_launch_codex_revision,
             )
         else:
             parser.error(f"Unknown command: {args.command}")

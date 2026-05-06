@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -264,6 +265,93 @@ class CodexEscalationPolicyTests(unittest.TestCase):
         rendered = stdout.getvalue()
         self.assertIn("Run manually: cd /tmp && claude", rendered)
         self.assertNotIn("Auto-launch Claude flag was set", rendered)
+
+    def test_codex_revision_auto_launch_disabled_by_default(self) -> None:
+        gemini_output = """
+        Needs a scoped revision.
+
+        ```json
+        {
+          "decision": "revise",
+          "risk_level": "low",
+          "reason": "One issue remains.",
+          "required_changes": ["Fix the edge case."],
+          "recommended_next_action": "Generate a Codex revision prompt."
+        }
+        ```
+        """
+
+        with mock.patch.object(review.state, "append_agent_log"), mock.patch.object(
+            review,
+            "save_codex_revision_prompt",
+            return_value=Path("/tmp/jarvis-test-revision.md"),
+        ), mock.patch.object(review.codex, "launch") as launch_mock, mock.patch(
+            "builtins.input",
+            return_value="y",
+        ):
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                result = review.handle_gemini_review_decision(
+                    task_id="task-1",
+                    project_name="jarvis",
+                    project_path="/tmp",
+                    objective="Fix bug.",
+                    route={"agent": "codex", "model": "gpt-5.3-codex"},
+                    output=gemini_output,
+                    git_context=_git_context(["projects/sandbox-web/index.html"]),
+                    codex_output="Tests passed.",
+                )
+
+        self.assertEqual(result, 0)
+        launch_mock.assert_not_called()
+        self.assertIn("Codex was not launched automatically.", stdout.getvalue())
+
+    def test_codex_revision_auto_launch_uses_saved_prompt(self) -> None:
+        gemini_output = """
+        Needs a scoped revision.
+
+        ```json
+        {
+          "decision": "revise",
+          "risk_level": "low",
+          "reason": "One issue remains.",
+          "required_changes": ["Fix the edge case."],
+          "recommended_next_action": "Generate a Codex revision prompt."
+        }
+        ```
+        """
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            prompt_path = Path(temp_dir) / "revision.md"
+            prompt_path.write_text("revision prompt body\n", encoding="utf-8")
+            with mock.patch.object(review.state, "append_agent_log"), mock.patch.object(
+                review,
+                "save_codex_revision_prompt",
+                return_value=prompt_path,
+            ), mock.patch.object(
+                review.codex,
+                "launch",
+                return_value=0,
+            ) as launch_mock, mock.patch("builtins.input", return_value="y"):
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    result = review.handle_gemini_review_decision(
+                        task_id="task-1",
+                        project_name="jarvis",
+                        project_path=temp_dir,
+                        objective="Fix bug.",
+                        route={"agent": "codex", "model": "gpt-5.3-codex"},
+                        output=gemini_output,
+                        git_context=_git_context(["projects/sandbox-web/index.html"]),
+                        codex_output="Tests passed.",
+                        auto_launch_codex_revision=True,
+                    )
+
+        self.assertEqual(result, 0)
+        launch_mock.assert_called_once_with("revision prompt body\n", cwd=temp_dir)
+        rendered = stdout.getvalue()
+        self.assertIn("Auto-launch Codex revision flag enabled.", rendered)
+        self.assertIn("Codex revision command exited with code 0.", rendered)
 
 
 if __name__ == "__main__":
