@@ -32,6 +32,7 @@ HELP_TEXT = (
     "                       Bootstrap a project session and show its memory.\n"
     "  project              Show the active project.\n"
     "  usage                Show model-family usage pressure.\n"
+    "  usage mode [mode]     Show or set governor mode: advisory, conservation, disabled.\n"
     "  usage set <family> <status>\n"
     "                       Update usage pressure (e.g. usage set claude low).\n"
     "  route <objective>    Show the equivalent `python3 cli.py route` command.\n"
@@ -159,6 +160,19 @@ def _handle_usage(argument: str, *, stdout: IO[str]) -> None:
     if not parts:
         _print(stdout, usage.format_usage_state())
         return
+    if len(parts) == 1 and parts[0].lower() == "mode":
+        _print(stdout, f"Usage governor mode: {usage.governor_mode()}")
+        return
+    if len(parts) == 2 and parts[0].lower() == "mode":
+        mode = parts[1].lower()
+        try:
+            current = usage.save_usage_mode(mode)
+        except ValueError as exc:
+            _print(stdout, f"Error: {exc}")
+            return
+        _print(stdout, f"Usage governor mode updated: {usage.governor_mode(current)}")
+        _print(stdout, usage.format_usage_state(current))
+        return
     if len(parts) == 3 and parts[0].lower() == "set":
         family = parts[1].lower()
         status = parts[2].lower()
@@ -170,7 +184,10 @@ def _handle_usage(argument: str, *, stdout: IO[str]) -> None:
         _print(stdout, f"Usage updated: {family}={status}")
         _print(stdout, usage.format_usage_state(current))
         return
-    _print(stdout, "Error: usage expects `usage` or `usage set <family> <status>`.")
+    _print(
+        stdout,
+        "Error: usage expects `usage`, `usage mode [advisory|conservation|disabled]`, or `usage set <family> <status>`.",
+    )
 
 
 def _handle_route(

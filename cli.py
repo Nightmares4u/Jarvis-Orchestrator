@@ -197,7 +197,7 @@ def _create_parser() -> argparse.ArgumentParser:
         "usage_args",
         nargs="*",
         metavar="ARGS",
-        help="No args shows usage. Use: set <family> <status>.",
+        help="No args shows usage. Use: set <family> <status> or mode <mode>.",
     )
     remember_parser = subparsers.add_parser(
         "remember",
@@ -697,7 +697,7 @@ def _route_task(
         return 1
 
     try:
-        route = qwen.parse_route(raw_output)
+        route = qwen.parse_route(raw_output, objective=objective)
     except ValueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         print("\nRaw Qwen output:")
@@ -879,6 +879,16 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "usage":
             if not args.usage_args:
                 print(usage.format_usage_state())
+            elif len(args.usage_args) == 1 and args.usage_args[0].lower() == "mode":
+                print(f"Usage governor mode: {usage.governor_mode()}")
+            elif len(args.usage_args) == 2 and args.usage_args[0].lower() == "mode":
+                try:
+                    current = usage.save_usage_mode(args.usage_args[1])
+                except ValueError as exc:
+                    print(f"Error: {exc}", file=sys.stderr)
+                    return 1
+                print(f"Usage governor mode updated: {usage.governor_mode(current)}")
+                print(usage.format_usage_state(current))
             elif len(args.usage_args) == 3 and args.usage_args[0].lower() == "set":
                 try:
                     current = usage.save_usage_state(
@@ -893,7 +903,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(usage.format_usage_state(current))
             else:
                 print(
-                    "Error: usage expects no args or `usage set <family> <status>`.",
+                    "Error: usage expects no args, `usage mode [advisory|conservation|disabled]`, or `usage set <family> <status>`.",
                     file=sys.stderr,
                 )
                 return 1

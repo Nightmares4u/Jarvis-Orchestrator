@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 import cli
 from core import maintenance
@@ -24,6 +27,8 @@ class UsageStateTests(unittest.TestCase):
         self.assertEqual(loaded["codex"], "unknown")
         self.assertEqual(loaded["claude"], "unknown")
         self.assertEqual(loaded["gpt"], "unknown")
+        self.assertEqual(loaded["mode"], "advisory")
+        self.assertEqual(loaded["source"]["qwen"], "assumed")
 
     def test_usage_state_save_and_reload(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -34,7 +39,19 @@ class UsageStateTests(unittest.TestCase):
 
         self.assertEqual(saved["claude"], "low")
         self.assertEqual(loaded["codex"], "medium")
+        self.assertEqual(loaded["mode"], "advisory")
+        self.assertEqual(loaded["source"]["claude"], "manual")
         self.assertIn("updated_at", raw)
+
+    def test_usage_mode_save_and_reload(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "USAGE_STATE.json"
+            saved = usage.save_usage_mode("conservation", path=path)
+            loaded = usage.load_usage_state(path)
+
+        self.assertEqual(saved["mode"], "conservation")
+        self.assertEqual(loaded["mode"], "conservation")
+        self.assertTrue(usage.is_conservation_mode(loaded))
 
     def test_invalid_usage_status_is_rejected(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -50,6 +67,7 @@ class PlannerPacketUsageTests(unittest.TestCase):
         decision = planner.decide(
             "Add usage commands and update planner routing tests",
             usage_state={
+                "mode": "conservation",
                 "qwen": "healthy",
                 "gemini": "abundant",
                 "codex": "low",
@@ -101,12 +119,28 @@ class UsageCommandSurfaceTests(unittest.TestCase):
         self.assertEqual(args.command, "usage")
         self.assertEqual(args.usage_args, ["set", "claude", "low"])
 
+    def test_cli_usage_mode_command_shows_mode(self) -> None:
+        stdout = StringIO()
+        with mock.patch.object(cli.usage, "governor_mode", return_value="advisory"):
+            with redirect_stdout(stdout):
+                result = cli.main(["usage", "mode"])
+
+        self.assertEqual(result, 0)
+        self.assertIn("Usage governor mode: advisory", stdout.getvalue())
+
     def test_shell_usage_command_parses(self) -> None:
         command = shell.parse_command("usage set gemini abundant")
 
         assert command is not None
         self.assertEqual(command.name, "usage")
         self.assertEqual(command.argument, "set gemini abundant")
+
+    def test_shell_usage_mode_command_parses(self) -> None:
+        command = shell.parse_command("usage mode conservation")
+
+        assert command is not None
+        self.assertEqual(command.name, "usage")
+        self.assertEqual(command.argument, "mode conservation")
 
 
 if __name__ == "__main__":

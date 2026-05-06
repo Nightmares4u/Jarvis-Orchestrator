@@ -492,3 +492,72 @@ Also fix the discovered shell limitation:
 - Keep it simple and backward compatible.
 
 Return files changed, tests run, risks, and whether this is safe as v1.0-alpha.4.
+
+## jarvis-20260506173847
+Timestamp: 2026-05-06T17:38:47+05:00
+Project: jarvis
+Objective: Implement v1.0-alpha.6: neutralize manual usage limits and make usage governor advisory by default.
+
+Context:
+v1.0-alpha.5 added a Premium Planning + Usage Governor. It works, but the current manual usage statuses like claude=low or codex=low can affect routing even though Jarvis does not have real live telemetry for Claude/Codex limits.
+
+The user has reset both Claude and Codex usage. For now, usage limits should not actively suppress model selection unless conservation mode is explicitly enabled or real telemetry exists.
+
+Goal:
+Keep the usage governor foundation, but make manual usage limits advisory by default. Jarvis should not degrade model routing based only on manually entered usage labels unless conservation mode is enabled.
+
+Requirements:
+1. Add a clear usage governor mode:
+   - advisory/default
+   - conservation/enforced
+   - disabled if simpler
+2. Default mode should be advisory.
+3. In advisory mode:
+   - usage state may be displayed
+   - usage state may be included in planner packets
+   - usage state may add conservation notes
+   - usage state must not suppress Codex/Opus/GPT planner selection by itself
+4. In conservation/enforced mode:
+   - existing low/exhausted behavior may apply
+   - Claude low can suppress Opus except for critical tasks
+   - Codex low can prefer smaller staged execution
+5. Update _ai_state/USAGE_STATE.json defaults:
+   - qwen healthy
+   - gemini abundant
+   - codex healthy or unknown
+   - claude healthy or unknown
+   - gpt unknown
+   - mode advisory
+6. Add shell/CLI commands if feasible:
+   - usage mode
+   - usage mode advisory
+   - usage mode conservation
+   - usage mode disabled
+7. Add percentage-ready fields if small and safe:
+   - remaining_percent
+   - reset_at
+   - source: manual / detected / assumed / unknown
+   These fields should not need real telemetry yet.
+8. Update docs:
+   - manual usage is advisory unless conservation mode is enabled
+   - future real telemetry can make this automatic
+   - do not pretend manual status equals actual quota
+9. Tests:
+   - advisory mode does not suppress Opus for H2/H3 design tasks
+   - advisory mode does not demote Codex planning for M2+
+   - conservation mode still applies suppression/staging rules
+   - usage mode load/save/default works
+   - usage command shows mode
+   - existing tests still pass
+
+Constraints:
+- Do not implement LangGraph.
+- Do not implement Hermes.
+- Do not call external APIs.
+- Do not install packages.
+- Do not commit or push.
+- Keep CLI behavior backward compatible.
+- Prefer small, auditable changes.
+- Run python3 -m unittest discover.
+
+Return files changed, tests added/updated, tests run, risks, and whether this is safe as v1.0-alpha.6.

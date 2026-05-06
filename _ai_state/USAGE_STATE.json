@@ -1,8 +1,30 @@
 {
-  "claude": "low",
-  "codex": "low",
+  "claude": "healthy",
+  "codex": "healthy",
   "gemini": "abundant",
   "gpt": "unknown",
+  "mode": "advisory",
   "qwen": "healthy",
-  "updated_at": "2026-05-05T19:45:45+05:00"
+  "remaining_percent": {
+    "claude": null,
+    "codex": null,
+    "gemini": null,
+    "gpt": null,
+    "qwen": null
+  },
+  "reset_at": {
+    "claude": null,
+    "codex": null,
+    "gemini": null,
+    "gpt": null,
+    "qwen": null
+  },
+  "source": {
+    "claude": "manual",
+    "codex": "manual",
+    "gemini": "assumed",
+    "gpt": "unknown",
+    "qwen": "assumed"
+  },
+  "updated_at": "2026-05-06T17:37:21+05:00"
 }

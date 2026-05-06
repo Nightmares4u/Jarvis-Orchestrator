@@ -11,6 +11,7 @@ from core import planner
 
 class PlannerDecisionTests(unittest.TestCase):
     USAGE_HEALTHY = {
+        "mode": "advisory",
         "qwen": "healthy",
         "gemini": "abundant",
         "codex": "healthy",
@@ -166,8 +167,29 @@ class PlannerDecisionTests(unittest.TestCase):
                 self.assertEqual(decision.planner_family, planner.PLANNER_OPUS_4_7)
                 self.assertEqual(decision.planner_model, "claude-opus-4.7")
 
-    def test_claude_low_suppresses_opus_except_critical_design_cases(self) -> None:
+    def test_advisory_claude_low_does_not_suppress_opus_for_design(self) -> None:
         low_claude = dict(self.USAGE_HEALTHY, claude="low")
+
+        decision = planner.decide(
+            "Redesign the frontend onboarding dashboard UX for critical launch",
+            usage_state=low_claude,
+        )
+
+        self.assertEqual(decision.planner_family, planner.PLANNER_OPUS_4_7)
+        self.assertIn("advisory mode keeps Opus", decision.conservation_notes)
+
+    def test_advisory_codex_low_does_not_demote_m2_planning(self) -> None:
+        decision = planner.decide(
+            "Add a shell command and standard library tests",
+            usage_state=dict(self.USAGE_HEALTHY, codex="low"),
+        )
+
+        self.assertEqual(decision.impact_level, "M2")
+        self.assertEqual(decision.planner_family, planner.PLANNER_GPT_5_5)
+        self.assertNotIn("Execution strategy: staged", decision.conservation_notes)
+
+    def test_conservation_claude_low_suppresses_opus_except_critical_design_cases(self) -> None:
+        low_claude = dict(self.USAGE_HEALTHY, mode="conservation", claude="low")
 
         suppressed = planner.decide(
             "Improve the frontend page layout and product copy",
@@ -182,10 +204,10 @@ class PlannerDecisionTests(unittest.TestCase):
         self.assertEqual(critical.planner_family, planner.PLANNER_OPUS_4_7)
         self.assertIn("Claude usage is low", critical.conservation_notes)
 
-    def test_codex_low_prefers_staged_execution_without_demoting_serious_planning(self) -> None:
+    def test_conservation_codex_low_prefers_staged_execution_without_demoting_serious_planning(self) -> None:
         decision = planner.decide(
             "Add usage commands and update planner routing tests",
-            usage_state=dict(self.USAGE_HEALTHY, codex="low"),
+            usage_state=dict(self.USAGE_HEALTHY, mode="conservation", codex="low"),
         )
 
         self.assertEqual(decision.planner_family, planner.PLANNER_GPT_5_5)

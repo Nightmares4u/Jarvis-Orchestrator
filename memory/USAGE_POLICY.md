@@ -8,6 +8,15 @@ debugging, or design rework.
 
 Usage pressure is stored in `_ai_state/USAGE_STATE.json`.
 
+Supported governor modes:
+
+- `advisory` (default): manual usage labels are displayed, included in
+  planner packets, and may add warnings, but they do not suppress Codex,
+  Opus, or GPT planner selection by themselves.
+- `conservation`: low/exhausted usage labels may affect routing and execution
+  strategy.
+- `disabled`: ignore usage labels for planner routing and conservation notes.
+
 Supported statuses:
 
 - `abundant`
@@ -24,6 +33,12 @@ Default state:
 - `codex`: `unknown`
 - `claude`: `unknown`
 - `gpt`: `unknown`
+- `mode`: `advisory`
+
+`remaining_percent`, `reset_at`, and `source` fields are metadata for future
+telemetry. Today, Jarvis does not have real Codex or Claude quota telemetry.
+Manual status does not equal actual quota; it is an operator note unless
+conservation mode is enabled or future detected telemetry is available.
 
 ## Roles
 
@@ -48,6 +63,9 @@ Default state:
 
 ## Conservation Rules
 
+These rules only affect planner selection when usage mode is `conservation`.
+In the default `advisory` mode, they are warnings only.
+
 - If Codex is low, still allow Codex planning for M2+ when bad planning would
   likely waste more loops, then execute in smaller staged batches.
 - If Claude is low, suppress Opus except for H2/H3, frontend/UX/product
@@ -59,8 +77,15 @@ Default state:
 ## Commands
 
 - `python3 cli.py usage`
+- `python3 cli.py usage mode`
+- `python3 cli.py usage mode advisory`
+- `python3 cli.py usage mode conservation`
+- `python3 cli.py usage mode disabled`
 - `python3 cli.py usage set claude low`
+- `python3 cli.py usage set claude healthy`
 - `python3 cli.py usage set codex low`
+- `python3 cli.py usage set codex healthy`
 - `python3 cli.py usage set gemini abundant`
 
-The interactive shell supports the same `usage` and `usage set ...` commands.
+The interactive shell supports the same `usage`, `usage mode ...`, and
+`usage set ...` commands.

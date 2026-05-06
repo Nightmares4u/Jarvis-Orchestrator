@@ -442,25 +442,55 @@ def _apply_usage_pressure(
     effort: str,
     impact_level: str,
     domain_tags: tuple[str, ...],
-    current_usage: dict[str, str],
+    current_usage: dict[str, object],
 ) -> tuple[str, str, list[str], str]:
     notes: list[str] = []
     execution_strategy = "normal scoped execution"
+    mode = usage.governor_mode(current_usage)
     frontend_product = _is_frontend_product_heavy(domain_tags)
     serious = IMPACT_LEVELS.index(impact_level) >= IMPACT_LEVELS.index("M2")
 
-    if current_usage.get("codex") == "low":
+    if mode == "disabled":
+        return (
+            planner_model,
+            effort,
+            ["Usage governor is disabled; usage labels did not affect routing."],
+            execution_strategy,
+        )
+
+    codex_pressure = str(current_usage.get("codex", "unknown"))
+    claude_pressure = str(current_usage.get("claude", "unknown"))
+    gemini_pressure = str(current_usage.get("gemini", "unknown"))
+
+    if mode == "advisory":
+        if codex_pressure in {"low", "exhausted"}:
+            notes.append(
+                f"Codex usage is {codex_pressure} from "
+                f"{usage.usage_source(current_usage, 'codex')} state; advisory mode keeps Codex/GPT planner selection unchanged."
+            )
+        if claude_pressure in {"low", "exhausted"} and planner_model == PLANNER_OPUS_4_7:
+            notes.append(
+                f"Claude usage is {claude_pressure} from "
+                f"{usage.usage_source(current_usage, 'claude')} state; advisory mode keeps Opus planner selection unchanged."
+            )
+        if gemini_pressure == "abundant":
+            notes.append(
+                "Gemini is abundant; use it for review, summaries, memory compaction, audit packets, and low-risk planning."
+            )
+        return planner_model, effort, notes, execution_strategy
+
+    if codex_pressure == "low":
         execution_strategy = "staged execution with smaller Codex batches"
         notes.append(
             "Codex usage is low; keep M2+ planning premium when it prevents expensive rework, then execute in smaller stages."
         )
 
-    if current_usage.get("codex") == "exhausted" and planner_model == PLANNER_GPT_5_5:
+    if codex_pressure == "exhausted" and planner_model == PLANNER_GPT_5_5:
         notes.append(
             "Codex/GPT usage is exhausted; prepare the GPT-5.5 packet but require explicit manual approval before any spend."
         )
 
-    if current_usage.get("claude") == "low" and planner_model == PLANNER_OPUS_4_7:
+    if claude_pressure == "low" and planner_model == PLANNER_OPUS_4_7:
         critical_design = impact_level in {"H2", "H3"} and frontend_product
         if not critical_design:
             planner_model = PLANNER_GPT_5_5 if serious else PLANNER_GEMINI
@@ -473,12 +503,12 @@ def _apply_usage_pressure(
                 "Claude usage is low, but H2/H3 design/product impact allows an Opus packet. Do not auto-launch it."
             )
 
-    if current_usage.get("claude") == "exhausted" and planner_model == PLANNER_OPUS_4_7:
+    if claude_pressure == "exhausted" and planner_model == PLANNER_OPUS_4_7:
         planner_model = PLANNER_GPT_5_5 if serious else PLANNER_GEMINI
         effort = EFFORT_XHIGH if impact_level in {"H2", "H3"} else EFFORT_HIGH
         notes.append("Claude usage is exhausted; Opus replaced with non-Claude planning.")
 
-    if current_usage.get("gemini") == "abundant":
+    if gemini_pressure == "abundant":
         notes.append(
             "Gemini is abundant; use it for review, summaries, memory compaction, audit packets, and low-risk planning."
         )
@@ -491,7 +521,7 @@ def _expected_usage(
     effort: str,
     executor_effort: str,
     reviewer_model: str,
-    current_usage: dict[str, str],
+    current_usage: dict[str, object],
 ) -> str:
     planner_agent = _planner_agent_for_model(planner_model)
     planner_label = "none" if planner_model == PLANNER_NONE else f"{planner_agent}/{_planner_model_label(planner_model)} {effort}"
@@ -499,6 +529,7 @@ def _expected_usage(
         f"planner={planner_label}; "
         f"executor=codex/{model_registry.default_model_for_agent('codex')} {executor_effort}; "
         f"reviewer=gemini/{reviewer_model}; "
+        f"mode={usage.governor_mode(current_usage)}; "
         f"pressure codex={current_usage.get('codex', 'unknown')}, "
         f"claude={current_usage.get('claude', 'unknown')}, "
         f"gemini={current_usage.get('gemini', 'unknown')}"
@@ -510,7 +541,7 @@ def decide(
     *,
     project_name: str = "",
     repo_status: str = "",
-    usage_state: dict[str, str] | None = None,
+    usage_state: dict[str, object] | None = None,
 ) -> PlannerDecision:
     """Classify an objective and recommend a planner if one is needed."""
 

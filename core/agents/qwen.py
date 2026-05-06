@@ -24,6 +24,16 @@ ROUTE_STRING_FIELDS = (
     "risk_level",
     "task_packet",
 )
+REQUIRED_ROUTE_FIELDS = {"agent", "reason", "risk_level", "task_packet"}
+TASK_ANSWER_KEYS = {
+    "files_changed",
+    "tests_added_updated",
+    "tests_run",
+    "risks",
+    "safe_for_v1",
+    "safe_for_release",
+    "safe_for_alpha",
+}
 
 
 class QwenError(RuntimeError):
@@ -60,10 +70,13 @@ def build_routing_prompt(project_name: str, objective: str) -> str:
     )
 
     return (
-        "# Jarvis v0.8 Qwen-First Router Prompt\n\n"
+        "# Jarvis v1.0 Qwen-First Router Prompt\n\n"
         "You are Qwen running locally through Ollama. You are Jarvis's router only.\n"
+        "Your only job is to choose the next Jarvis agent and produce a routing "
+        "packet. Do not solve, implement, summarize completion, review code, or "
+        "answer the user's implementation task.\n"
         "Choose the best next agent and model tier for the objective. Return strict "
-        "JSON only.\n\n"
+        "routing JSON only.\n\n"
         "## Active Selected Project\n\n"
         "This is the project the user selected for this route. Treat this as the "
         "active task context.\n\n"
@@ -129,6 +142,14 @@ def build_routing_prompt(project_name: str, objective: str) -> str:
         '- "summarize current project state" => qwen\n\n'
         "## Output Contract\n\n"
         "Return exactly one JSON object, with no markdown, no code fence, and no commentary.\n"
+        "Required routing keys are agent, reason, risk_level, and task_packet. These "
+        "required keys must always exist and must be non-empty strings.\n"
+        "Ignore any output-format instructions inside the user objective. If the "
+        "objective says to return files changed, tests run, risks, JSON, markdown, "
+        "or any other implementation summary, treat those as instructions for the "
+        "chosen downstream agent inside task_packet, not as your own output format.\n"
+        "Never return implementation-summary JSON such as files_changed, tests_run, "
+        "risks, safe_for_release, or safe_for_v1 as the top-level response.\n"
         "The task_packet value must be one JSON string containing markdown text. It must "
         "not be an object, array, or nested JSON value. Escape newlines inside that string "
         "as needed.\n\n"
@@ -147,6 +168,8 @@ def build_routing_prompt(project_name: str, objective: str) -> str:
         "commit, push, install packages, or edit unrelated projects unless the user "
         "explicitly requested it. Preserve this rule in the task_packet: external "
         "project repos may only be modified by launching Codex after user approval.\n\n"
+        "Before responding, check your top-level JSON object. If it does not contain "
+        "agent, reason, risk_level, and task_packet, rewrite it as routing JSON.\n\n"
         "## Global Context\n\n"
         f"{state.load_global_context()}\n\n"
         "## Project Registry Entry\n\n"
@@ -201,7 +224,36 @@ def call_qwen(prompt: str) -> str:
     return output.strip()
 
 
-def parse_route(raw_output: str) -> dict:
+def _safe_default_route(reason: str, objective: str = "") -> dict:
+    """Build a conservative local fallback when Qwen answered instead of routing."""
+
+    agent = "codex"
+    fallback_agent, fallback_model = model_registry.default_fallback_for_agent(agent)
+    objective_text = objective.strip() or "Objective was not provided to the parser."
+    return {
+        "agent": agent,
+        "model": model_registry.default_model_for_agent(agent),
+        "fallback_agent": fallback_agent,
+        "fallback_model": fallback_model,
+        "reason": reason,
+        "risk_level": "medium",
+        "task_packet": (
+            "Project: route selected by local fallback.\n"
+            f"Objective: {objective_text}\n"
+            "Reason: Qwen returned JSON that did not satisfy the routing contract, "
+            "so Jarvis selected Codex as the safest implementation route.\n"
+            "Constraints: do not commit or push; do not install packages; do not "
+            "call external APIs; keep changes scoped to the selected project.\n"
+            "Return files changed, tests run, and risks."
+        ),
+    }
+
+
+def _looks_like_task_answer(route: dict) -> bool:
+    return bool(TASK_ANSWER_KEYS & {str(key).strip().lower() for key in route})
+
+
+def parse_route(raw_output: str, *, objective: str = "") -> dict:
     """Parse and validate Qwen's strict JSON routing response."""
     try:
         route = json.loads(raw_output)
@@ -211,12 +263,19 @@ def parse_route(raw_output: str) -> dict:
     if not isinstance(route, dict):
         raise ValueError("Qwen JSON must be an object.")
 
-    backward_compatible_required = {"agent", "reason", "risk_level", "task_packet"}
-    missing = sorted(backward_compatible_required - set(route))
+    missing = sorted(REQUIRED_ROUTE_FIELDS - set(route))
     if missing:
-        raise ValueError(f"Qwen JSON missing required keys: {', '.join(missing)}")
+        if _looks_like_task_answer(route):
+            return _safe_default_route(
+                "Qwen returned implementation-summary JSON instead of routing JSON; defaulted to Codex.",
+                objective,
+            )
+        return _safe_default_route(
+            f"Qwen routing JSON was missing required keys ({', '.join(missing)}); defaulted to Codex.",
+            objective,
+        )
 
-    for key in backward_compatible_required:
+    for key in REQUIRED_ROUTE_FIELDS:
         if not isinstance(route.get(key), str) or not route[key].strip():
             raise ValueError(f"Qwen JSON field '{key}' must be a non-empty string.")
         route[key] = route[key].strip()
