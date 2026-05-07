@@ -21,6 +21,7 @@ from core import local_intents
 from core import model_registry
 from core import planner
 from core import review
+from core import self_build
 from core import shell
 from core import state
 from core import usage
@@ -48,6 +49,7 @@ CLI_COMMANDS = {
     "shell",
     "review",
     "review-commit",
+    "self-build",
 }
 
 
@@ -486,6 +488,35 @@ def _create_parser() -> argparse.ArgumentParser:
             "After a revise review decision and approved revision prompt generation, "
             "launch Codex with the generated revision prompt. Does not commit or push."
         ),
+    )
+
+    self_build_parser = subparsers.add_parser(
+        "self-build",
+        help="Run one bounded Jarvis self-build loop without committing or pushing.",
+    )
+    self_build_parser.add_argument("objective", help="Self-build improvement objective.")
+    self_build_parser.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="Allow self-build to start when the working tree is already dirty.",
+    )
+    self_build_parser.add_argument(
+        "--codex-timeout",
+        type=_positive_timeout,
+        default=900,
+        help="Codex exec timeout in seconds. Defaults to 900.",
+    )
+    self_build_parser.add_argument(
+        "--test-timeout",
+        type=_positive_timeout,
+        default=300,
+        help="unittest timeout in seconds. Defaults to 300.",
+    )
+    self_build_parser.add_argument(
+        "--review-timeout",
+        type=_positive_timeout,
+        default=DEFAULT_REVIEW_TIMEOUT_SECONDS,
+        help="Gemini review timeout in seconds. Defaults to 300.",
     )
 
     return parser
@@ -1500,6 +1531,26 @@ def main(argv: list[str] | None = None) -> int:
                 None,
                 args.auto_launch_codex_revision,
             )
+        elif args.command == "self-build":
+            try:
+                result = self_build.run_self_build(
+                    args.objective,
+                    allow_dirty=args.allow_dirty,
+                    codex_timeout=args.codex_timeout,
+                    test_timeout=args.test_timeout,
+                    review_timeout=args.review_timeout,
+                )
+            except self_build.SelfBuildSafetyError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                print(f"Current branch: {exc.safety.branch}")
+                print("Git status:")
+                print(exc.safety.status)
+                return 1
+            except ValueError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                return 1
+            print(self_build.format_cli_summary(result))
+            return 0
         else:
             parser.error(f"Unknown command: {args.command}")
     except (FileNotFoundError, OSError, KeyError) as exc:

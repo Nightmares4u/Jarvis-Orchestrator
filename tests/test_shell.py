@@ -258,6 +258,14 @@ class JarvisWrapperTests(unittest.TestCase):
 
         self.assertEqual(argv[-4:], ["lanes", "plan", "jarvis", "split the work"])
 
+    def test_self_build_command_is_forwarded(self) -> None:
+        argv = self._run_wrapper_with_fake_python(
+            "self-build",
+            "Improve Jarvis safely.",
+        )
+
+        self.assertEqual(argv[-2:], ["self-build", "Improve Jarvis safely."])
+
 
 if __name__ == "__main__":
     unittest.main()
