@@ -15,6 +15,9 @@ Use `core.maintenance.build_summary(...)` to record:
 The helper is intentionally file-based and stdlib-only. Summaries can be
 written under `_ai_state/runs/` with `core.maintenance.write_summary(...)`.
 
+For documentation-only updates, keep the summary limited to the changed file,
+the verification command, and any remaining follow-up.
+
 For HRM work, keep summaries focused on decisions and next action so future
 tasks do not need the full prior conversation. Prefer short, factual bullets
 over broad narrative.
