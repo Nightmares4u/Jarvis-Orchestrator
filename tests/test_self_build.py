@@ -107,6 +107,7 @@ class SelfBuildLoopTests(unittest.TestCase):
         runner: FakeRunner | None = None,
         reviewer: SequenceReviewer | None = None,
         objective: str = "Add a small self-build improvement.",
+        git_context: dict | None = None,
     ) -> tuple[self_build.SelfBuildResult, Path, FakeRunner, SequenceReviewer]:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -120,7 +121,8 @@ class SelfBuildLoopTests(unittest.TestCase):
             root_dir=root,
             runner=runner,
             reviewer=reviewer,
-            git_context_collector=lambda root_dir, session_dir: _git_context(),
+            git_context_collector=lambda root_dir, session_dir: git_context
+            or _git_context(),
             session_id="test-session",
         )
         return result, root, runner, reviewer
@@ -200,6 +202,38 @@ class SelfBuildLoopTests(unittest.TestCase):
         self.assertEqual(result.final_decision, "accept")
         self.assertIn("Final decision: accept", report)
         self.assertIn("Commit only after human review", report)
+
+    def test_commit_suggestion_excludes_self_build_runtime_artifacts(self) -> None:
+        result, _root, _runner, _reviewer = self._run(
+            git_context=_git_context(
+                [
+                    "core/self_build.py",
+                    "tests/test_self_build.py",
+                    "docs/self-build.md",
+                    "_ai_state/self_build/",
+                    "_ai_state/self_build/test-session/objective.md",
+                ]
+            )
+        )
+
+        report = (result.session_dir / "final_report.md").read_text(encoding="utf-8")
+        summary = self_build.format_cli_summary(result)
+        commit_line = next(
+            line for line in summary.splitlines() if line.startswith("Commit command")
+        )
+
+        for real_path in (
+            "core/self_build.py",
+            "tests/test_self_build.py",
+            "docs/self-build.md",
+        ):
+            self.assertIn(real_path, report)
+            self.assertIn(real_path, summary)
+            self.assertIn(real_path, commit_line)
+
+        self.assertNotIn("_ai_state/self_build/", report)
+        self.assertNotIn("_ai_state/self_build/", commit_line)
+        self.assertIn("git add core/self_build.py", summary)
 
     def test_revise_flow_runs_at_most_one_extra_codex_loop(self) -> None:
         runner = FakeRunner()

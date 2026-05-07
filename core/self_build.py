@@ -342,6 +342,20 @@ def collect_review_context(root_dir: Path, session_dir: Path) -> dict:
     return _filter_self_build_artifacts(git_context, root_dir, session_dir)
 
 
+def _is_self_build_artifact_path(path: str) -> bool:
+    normalized = path.replace("\\", "/").strip()
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    normalized = normalized.rstrip("/")
+    return normalized == "_ai_state/self_build" or normalized.startswith(
+        "_ai_state/self_build/"
+    )
+
+
+def _filter_self_build_changed_files(paths: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(path for path in paths if not _is_self_build_artifact_path(path))
+
+
 def _filter_self_build_artifacts(
     git_context: dict,
     root_dir: Path,
@@ -354,7 +368,11 @@ def _filter_self_build_artifacts(
         session_prefix = "_ai_state/self_build/"
 
     def keep(path: str) -> bool:
-        return not path.replace("\\", "/").startswith(session_prefix)
+        normalized = path.replace("\\", "/")
+        return not (
+            normalized.startswith(session_prefix)
+            or _is_self_build_artifact_path(normalized)
+        )
 
     filtered["changed_files"] = [
         path for path in git_context.get("changed_files", []) if keep(str(path))
@@ -445,7 +463,9 @@ def _prepare_audit_packet(
                 "Self-build stopped for "
                 f"{decision['decision']} / {decision['risk_level']}.",
             ),
-            changed_files=review.changed_files_from_git_context(git_context),
+            changed_files=_filter_self_build_changed_files(
+                review.changed_files_from_git_context(git_context)
+            ),
         ),
         git_context=git_context,
         gemini_output=review_output,
@@ -529,7 +549,9 @@ def run_self_build(
         tests_result = "pass" if tests_result_obj.returncode == 0 else "fail"
 
         git_context = git_context_collector(root_dir, session_dir)
-        changed_files = review.changed_files_from_git_context(git_context)
+        changed_files = _filter_self_build_changed_files(
+            review.changed_files_from_git_context(git_context)
+        )
 
         try:
             review_output, decision = _run_gemini_review(

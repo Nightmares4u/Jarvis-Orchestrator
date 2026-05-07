@@ -11,3 +11,4 @@ node_modules/
 _ai_state/runs/*.md
 
 _ai_state/runs/*.md
+_ai_state/self_build/
