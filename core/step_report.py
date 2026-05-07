@@ -14,6 +14,7 @@ from typing import Any
 
 
 def _now_utc() -> str:
+    # Keep reports readable while preserving an explicit UTC offset.
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
