@@ -138,9 +138,40 @@ class SelfBuildLoopTests(unittest.TestCase):
             "tests_1.txt",
             "review_prompt_1.md",
             "review_result_1.md",
+            "board.md",
+            "board.json",
+            "coordinator_classification.json",
             "final_report.md",
         ):
             self.assertTrue((result.session_dir / name).is_file(), name)
+
+    def test_simple_objective_skips_investigator_delegate(self) -> None:
+        result, _root, runner, _reviewer = self._run(
+            objective="Add a README note about running local verification."
+        )
+
+        self.assertEqual(runner.codex_calls, 1)
+        self.assertFalse((result.session_dir / "delegates").exists())
+        self.assertNotIn("needs_investigation", result.coordinator_categories)
+
+    def test_vague_high_risk_objective_creates_investigator_delegate(self) -> None:
+        result, _root, runner, _reviewer = self._run(
+            objective="Make Jarvis self-build smarter."
+        )
+
+        self.assertEqual(runner.codex_calls, 1)
+        delegate = result.session_dir / "delegates/001-investigator.md"
+        self.assertTrue(delegate.is_file())
+        self.assertIn("needs_investigation", result.coordinator_categories)
+        self.assertIn("Auto-launch: False", delegate.read_text(encoding="utf-8"))
+
+    def test_step_report_and_memory_flush_are_produced(self) -> None:
+        result, _root, _runner, _reviewer = self._run()
+
+        self.assertTrue((result.session_dir / "step_report.md").is_file())
+        self.assertTrue((result.session_dir / "step_report.json").is_file())
+        self.assertTrue((result.session_dir / "memory_flush.md").is_file())
+        self.assertTrue((result.session_dir / "memory_flush.json").is_file())
 
     def test_objective_and_prompt_files_include_constraints(self) -> None:
         result, _root, _runner, _reviewer = self._run(

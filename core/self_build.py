@@ -17,6 +17,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable
 
+from core import coordinator
 from core import memory_flush
 from core import review
 from core import state
@@ -71,6 +72,8 @@ class SelfBuildResult:
     gemini_reviews: int = 0
     audit_packet_path: Path | None = None
     final_report_path: Path | None = None
+    coordinator_categories: tuple[str, ...] = field(default_factory=tuple)
+    delegate_paths: tuple[Path, ...] = field(default_factory=tuple)
 
 
 CommandRunner = Callable[[list[str], Path, str | None, int | None], CommandResult]
@@ -207,6 +210,35 @@ def _slugify(text: str) -> str:
 def _write(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content.rstrip() + "\n", encoding="utf-8")
+
+
+def _write_coordinator_startup_artifacts(
+    *,
+    objective: str,
+    session_dir: Path,
+) -> tuple[coordinator.CoordinatorClassification, tuple[Path, ...]]:
+    classification = coordinator.classify_objective(objective)
+    _write(
+        session_dir / "coordinator_classification.json",
+        json.dumps(classification.to_dict(), indent=2, sort_keys=True),
+    )
+    coordinator.create_board(session_dir, objective)
+
+    delegate_paths: list[Path] = []
+    if classification.needs_investigation:
+        delegate = coordinator.create_delegate_task(
+            session_dir=session_dir,
+            delegate_type="investigator",
+            objective=objective,
+            reason="Coordinator requires investigation before Codex implementation.",
+            context=(
+                "Review the objective for scope, core-orchestration risk, likely "
+                "files, and test strategy. Return a concise packet; do not edit "
+                "files or launch another agent."
+            ),
+        )
+        delegate_paths.extend([delegate.packet_path, delegate.json_path])
+    return classification, tuple(delegate_paths)
 
 
 def build_codex_prompt(objective: str) -> str:
@@ -516,6 +548,10 @@ def run_self_build(
         session_id=session_id,
     )
     _write(session_dir / "objective.md", f"# Objective\n\n{objective}")
+    classification, delegate_paths = _write_coordinator_startup_artifacts(
+        objective=objective,
+        session_dir=session_dir,
+    )
 
     prompt = build_codex_prompt(objective)
     codex_loops = 0
@@ -645,6 +681,8 @@ def run_self_build(
         codex_loops=codex_loops,
         gemini_reviews=gemini_reviews,
         audit_packet_path=audit_packet_path,
+        coordinator_categories=classification.categories,
+        delegate_paths=delegate_paths,
     )
     final_report_path = write_final_report(
         result,
@@ -668,6 +706,17 @@ def write_final_report(
     blockers_text = "\n".join(f"- {item}" for item in blockers) or "- None"
     risks_text = "\n".join(f"- {item}" for item in risks) or "- None"
     audit_text = str(result.audit_packet_path) if result.audit_packet_path else "None"
+    categories_text = (
+        "\n".join(f"- {category}" for category in result.coordinator_categories)
+        or "- None"
+    )
+    delegates = []
+    for path in result.delegate_paths:
+        try:
+            delegates.append(path.relative_to(result.session_dir).as_posix())
+        except ValueError:
+            delegates.append(path.name)
+    delegates_text = "\n".join(f"- {path}" for path in delegates) or "- None"
     report = (
         "# Jarvis Self-Build Final Report\n\n"
         f"- Objective: {objective}\n"
@@ -683,6 +732,10 @@ def write_final_report(
         f"```text\n{result.initial_git_status}\n```\n\n"
         "## Changed Files\n\n"
         f"{changed_files}\n\n"
+        "## Coordinator Classification\n\n"
+        f"{categories_text}\n\n"
+        "## Delegate Packets\n\n"
+        f"{delegates_text}\n\n"
         "## Blockers\n\n"
         f"{blockers_text}\n\n"
         "## Risks\n\n"
@@ -750,6 +803,8 @@ def format_cli_summary(result: SelfBuildResult) -> str:
     lines = [
         "Jarvis self-build complete.",
         f"Session folder: {result.session_dir}",
+        "Coordinator categories: "
+        + (", ".join(result.coordinator_categories) or "(none)"),
         f"Final decision: {result.final_decision}",
         f"Tests result: {result.tests_result}",
         f"Review decision: {result.review_decision}",
