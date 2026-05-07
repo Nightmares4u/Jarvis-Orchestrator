@@ -29,6 +29,15 @@ class CoordinatorClassificationTests(unittest.TestCase):
         self.assertIn(coordinator.NEEDS_INVESTIGATION, decision.categories)
         self.assertIn(coordinator.NEEDS_REVIEW, decision.categories)
 
+    def test_ambiguous_high_risk_self_build_objective_needs_investigation(self) -> None:
+        decision = coordinator.classify_objective(
+            "Improve how Jarvis self-build handles vague high-risk tasks."
+        )
+
+        self.assertIn(coordinator.IMPLEMENTATION, decision.categories)
+        self.assertIn(coordinator.HIGH_RISK_CORE, decision.categories)
+        self.assertIn(coordinator.NEEDS_INVESTIGATION, decision.categories)
+
     def test_bugfix_objective_is_classified(self) -> None:
         decision = coordinator.classify_objective(
             "Fix tests/test_self_build.py failing assertion."

@@ -241,7 +241,36 @@ def _write_coordinator_startup_artifacts(
     return classification, tuple(delegate_paths)
 
 
-def build_codex_prompt(objective: str) -> str:
+def _build_coordinator_preflight(
+    classification: coordinator.CoordinatorClassification | None,
+) -> str:
+    if not classification or not classification.needs_investigation:
+        return ""
+
+    categories = "\n".join(
+        f"- {category}" for category in classification.categories
+    )
+    reasons = "\n".join(f"- {reason}" for reason in classification.reasons)
+    return (
+        "## Coordinator Preflight\n\n"
+        "This objective was classified as needing investigation before broad "
+        "implementation. Treat the request as high-risk or underspecified until "
+        "the smallest safe change is clear.\n\n"
+        "Categories:\n"
+        f"{categories}\n\n"
+        "Reasons:\n"
+        f"{reasons}\n\n"
+        "Extra guardrails:\n"
+        "- Narrow the objective to one auditable behavior before editing.\n"
+        "- Avoid broad routing, agent, safety, or architecture rewrites.\n"
+        "- If the safe scope cannot be identified, stop and report a blocker.\n\n"
+    )
+
+
+def build_codex_prompt(
+    objective: str,
+    classification: coordinator.CoordinatorClassification | None = None,
+) -> str:
     """Build the first Codex prompt for the self-build objective."""
 
     return (
@@ -250,6 +279,7 @@ def build_codex_prompt(objective: str) -> str:
         "Implement the smallest auditable change that satisfies the objective.\n\n"
         "## Objective\n\n"
         f"{objective.strip()}\n\n"
+        f"{_build_coordinator_preflight(classification)}"
         "## Safety Constraints\n\n"
         "- Do not commit or push.\n"
         "- Do not install packages.\n"
@@ -553,7 +583,7 @@ def run_self_build(
         session_dir=session_dir,
     )
 
-    prompt = build_codex_prompt(objective)
+    prompt = build_codex_prompt(objective, classification)
     codex_loops = 0
     gemini_reviews = 0
     tests_result = "not_run"

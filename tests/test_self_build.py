@@ -164,6 +164,25 @@ class SelfBuildLoopTests(unittest.TestCase):
         self.assertTrue(delegate.is_file())
         self.assertIn("needs_investigation", result.coordinator_categories)
         self.assertIn("Auto-launch: False", delegate.read_text(encoding="utf-8"))
+        prompt = (result.session_dir / "codex_prompt_1.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("## Coordinator Preflight", prompt)
+        self.assertIn("Narrow the objective to one auditable behavior", prompt)
+        self.assertIn(
+            "Avoid broad routing, agent, safety, or architecture rewrites",
+            prompt,
+        )
+
+    def test_simple_objective_omits_coordinator_preflight_from_codex_prompt(self) -> None:
+        result, _root, _runner, _reviewer = self._run(
+            objective="Add a README note about running local verification."
+        )
+
+        prompt = (result.session_dir / "codex_prompt_1.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertNotIn("## Coordinator Preflight", prompt)
 
     def test_step_report_and_memory_flush_are_produced(self) -> None:
         result, _root, _runner, _reviewer = self._run()
